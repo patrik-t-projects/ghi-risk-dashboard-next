@@ -4,6 +4,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { supabase } from "@/lib/supabaseClient";
+import { clearCalculatorSession } from "@/lib/ghiCalculatorSession";
 import { normalizeGhiForecastResolution, type GhiForecastResolution } from "@/lib/ghiResolution";
 
 export default function AccountPage() {
@@ -59,6 +60,12 @@ export default function AccountPage() {
     } catch (error) { setMessage(error instanceof Error ? error.message : "Unable to save your account."); }
     finally { setSaving(false); }
   }
+  async function handleSignOut() {
+    if (userId) clearCalculatorSession(userId);
+    await supabase.auth.signOut();
+    router.replace("/login");
+  }
+
   const inputClass = "mt-2 mb-5 w-full rounded-lg border border-slate-700 bg-slate-950 px-4 py-3 focus:border-cyan-400 outline-none";
   return (
     <main className="min-h-screen bg-slate-950 text-white flex items-center justify-center p-6">
@@ -84,7 +91,7 @@ export default function AccountPage() {
         </form>
         {message && <p role="status" className="mt-5 text-sm text-slate-300">{message}</p>}
         {hasUsername && <Link href="/dashboard" className="block mt-6 text-cyan-300">Back to dashboard</Link>}
-        <button type="button" className="block mt-4 text-sm text-slate-400" onClick={async () => { await supabase.auth.signOut(); router.replace("/login"); }}>Sign out</button>
+        <button type="button" className="block mt-4 text-sm text-slate-400" onClick={handleSignOut}>Sign out</button>
       </div>
     </main>
   );

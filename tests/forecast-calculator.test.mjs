@@ -69,10 +69,10 @@ test('calculator UI exposes editable inputs, control marking and descending GHI 
   const source = fs.readFileSync('src/components/ForecastDeltaCalculator.tsx', 'utf8');
   assert.match(source, /GHI DA current/);
   assert.match(source, /GHI DA future/);
-  assert.match(source, /label="Reference a" value=\{referenceA\} onChange=\{setReferenceA\}/);
-  assert.match(source, /label="Reference b" value=\{referenceB\} onChange=\{setReferenceB\}/);
-  assert.match(source, /label="Future a" value=\{futureA\} onChange=\{setFutureA\}/);
-  assert.match(source, /label="Future b" value=\{futureB\} onChange=\{setFutureB\}/);
+  assert.match(source, /label="Reference a" value=\{referenceA\} onChange=\{value => updateSetting\("referenceA", value\)\}/);
+  assert.match(source, /label="Reference b" value=\{referenceB\} onChange=\{value => updateSetting\("referenceB", value\)\}/);
+  assert.match(source, /label="Future a" value=\{futureA\} onChange=\{value => updateSetting\("futureA", value\)\}/);
+  assert.match(source, /label="Future b" value=\{futureB\} onChange=\{value => updateSetting\("futureB", value\)\}/);
   assert.match(source, /deltaAussp\(numberValue\(currentDelta\), numberValue\(referenceA\), referenceDenominator,/);
   assert.match(source, /predictedDelta\(baseDelta, futureNumerator, futureDenominator,/);
   assert.match(source, /Future GHI \[W\/m²\]/);
@@ -81,4 +81,34 @@ test('calculator UI exposes editable inputs, control marking and descending GHI 
   assert.match(source, /Control \+ \{icon1 \? "10" : "20"\} ensemble members/);
   assert.match(source, /row\.control/);
   assert.match(source, /right\.value \?\? -Infinity/);
+});
+
+test('calculator restores both modes, scoped to the same account and login session', () => {
+  const stored = new Map();
+  const storageContext = { exports: {}, localStorage: {
+    getItem: key => stored.get(key) ?? null,
+    setItem: (key, value) => stored.set(key, value),
+    removeItem: key => stored.delete(key),
+  } };
+  vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/lib/ghiCalculatorSession.ts', 'utf8'), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+  }).outputText, storageContext);
+  const { emptyCalculatorSession, loadCalculatorSession, saveCalculatorSession, clearCalculatorSession } = storageContext.exports;
+
+  const settings = emptyCalculatorSession();
+  settings.historyRange = { from: '2026-10-10', to: '2026-10-11' };
+  Object.assign(settings.today, { stationId: 'BER', currentDelta: '0', referenceA: '15', futureB: '' });
+  Object.assign(settings.history, {
+    stationId: 'CHZ', currentTime: '2026-10-11T07:15:00Z', icon1Run: run06, icon2Run: run06,
+    icon1Hour: '2026-10-11T08:00:00Z', icon2Hour: '2026-10-11T08:00:00Z',
+    currentGhiDa: '300', futureGhiDa: '500', referenceB: '120', futureA: '18',
+    currentGhiEdit: { key: 'reference-key', value: '550' },
+    futureEdits: { 'forecast-key': { control: '650', member_1: '' } },
+  });
+  saveCalculatorSession('user-a', 'login-1', settings);
+  assert.equal(JSON.stringify(loadCalculatorSession('user-a', 'login-1')), JSON.stringify(settings));
+  assert.deepEqual(loadCalculatorSession('user-b', 'login-1'), emptyCalculatorSession());
+  assert.deepEqual(loadCalculatorSession('user-a', 'login-2'), emptyCalculatorSession());
+  clearCalculatorSession('user-a');
+  assert.deepEqual(loadCalculatorSession('user-a', 'login-1'), emptyCalculatorSession());
 });

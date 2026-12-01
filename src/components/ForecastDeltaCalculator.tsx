@@ -6,6 +6,7 @@ import { combineStationDays } from "@/lib/forecastHistory";
 import { deltaAussp, formatRun, futureGhiValues, futureHourOptions, measuredGhiOptions, modelRunOptions,
   predictedDelta, type CalculatorForecast, type CalculatorModel } from "@/lib/forecastCalculator";
 import type { StationForecastResponse, StationSummary } from "@/lib/forecastCsv";
+import type { CalculatorSettings } from "@/lib/ghiCalculatorSession";
 
 type CalculatorData = ReturnType<typeof combineStationDays>;
 type CalculatedRow = CalculatorForecast & { text: string; value: number | null; delta: number | null };
@@ -82,32 +83,24 @@ function ModelResults({ model, runs, activeRun, onRunChange, hours, activeHour, 
   </section>;
 }
 
-export default function ForecastDeltaCalculator({ stations, mode, from, to, refreshToken }: {
+export default function ForecastDeltaCalculator({ stations, mode, from, to, refreshToken, settings, onSettingsChange }: {
   stations: StationSummary[];
   mode: "today" | "history";
   from: string;
   to: string;
   refreshToken: number;
+  settings: CalculatorSettings;
+  onSettingsChange: (settings: CalculatorSettings) => void;
 }) {
-  const [stationId, setStationId] = useState("CHZ");
   const [loaded, setLoaded] = useState<{ key: string; data: CalculatorData } | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [retry, setRetry] = useState(0);
-  const [currentTime, setCurrentTime] = useState("");
-  const [icon1Run, setIcon1Run] = useState("");
-  const [icon2Run, setIcon2Run] = useState("");
-  const [icon1Hour, setIcon1Hour] = useState("");
-  const [icon2Hour, setIcon2Hour] = useState("");
-  const [currentDelta, setCurrentDelta] = useState("");
-  const [referenceA, setReferenceA] = useState("9");
-  const [referenceB, setReferenceB] = useState("125");
-  const [futureA, setFutureA] = useState("9");
-  const [futureB, setFutureB] = useState("125");
-  const [currentGhiDa, setCurrentGhiDa] = useState("");
-  const [futureGhiDa, setFutureGhiDa] = useState("");
-  const [currentGhiEdit, setCurrentGhiEdit] = useState<{ key: string; value: string } | null>(null);
-  const [futureEdits, setFutureEdits] = useState<Record<string, Record<string, string>>>({});
+  const { stationId, currentTime, icon1Run, icon2Run, icon1Hour, icon2Hour, currentDelta, referenceA, referenceB,
+    futureA, futureB, currentGhiDa, futureGhiDa, currentGhiEdit, futureEdits } = settings;
+  function updateSetting<K extends keyof CalculatorSettings>(key: K, value: CalculatorSettings[K]) {
+    onSettingsChange({ ...settings, [key]: value });
+  }
   const activeStationId = stations.some(station => station.id === stationId)
     ? stationId : stations.find(station => station.id === "CHZ")?.id ?? stations[0]?.id ?? "";
   const requestKey = `${activeStationId}:${mode}:${from}:${to}`;
@@ -179,8 +172,10 @@ export default function ForecastDeltaCalculator({ stations, mode, from, to, refr
   }
   const icon1 = modelRows("icon_ch1", activeIcon1Run, activeIcon1Hour);
   const icon2 = modelRows("icon_ch2", activeIcon2Run, activeIcon2Hour);
-  const updateFuture = (key: string, member: string, value: string) => setFutureEdits(current => ({ ...current,
-    [key]: { ...current[key], [member]: value } }));
+  const updateFuture = (key: string, member: string, value: string) => updateSetting("futureEdits", {
+    ...futureEdits,
+    [key]: { ...futureEdits[key], [member]: value },
+  });
 
   return <section className="rounded-2xl border border-white/10 bg-white/[0.025] p-4 sm:p-6" aria-label="GHI Delta calculator">
     <div className="mb-6 flex flex-wrap items-start justify-between gap-3">
@@ -192,12 +187,12 @@ export default function ForecastDeltaCalculator({ stations, mode, from, to, refr
     {error && <div role="alert" className="mb-5 rounded-xl border border-amber-300/25 p-4 text-sm text-amber-100">{error}<button type="button" className="ml-4 underline" onClick={() => setRetry(value => value + 1)}>Retry</button></div>}
     <div className="grid gap-4 md:grid-cols-2">
       <label className="text-xs text-slate-400">Station
-        <select value={activeStationId} onChange={event => setStationId(event.target.value)} className="mt-1 block w-full rounded-lg border border-white/15 bg-[#0d1d2b] px-3 py-2 text-sm text-white">
+        <select value={activeStationId} onChange={event => updateSetting("stationId", event.target.value)} className="mt-1 block w-full rounded-lg border border-white/15 bg-[#0d1d2b] px-3 py-2 text-sm text-white">
           {stations.map(station => <option key={station.id} value={station.id}>{station.id}{station.name !== station.id ? ` · ${station.name}` : ""}</option>)}
         </select>
       </label>
       <label className="text-xs text-slate-400">Current 15-minute timestamp
-        <select value={activeCurrentTime} onChange={event => setCurrentTime(event.target.value)} disabled={!measurements.length} className="mt-1 block w-full rounded-lg border border-white/15 bg-[#0d1d2b] px-3 py-2 text-sm text-white disabled:opacity-50">
+        <select value={activeCurrentTime} onChange={event => updateSetting("currentTime", event.target.value)} disabled={!measurements.length} className="mt-1 block w-full rounded-lg border border-white/15 bg-[#0d1d2b] px-3 py-2 text-sm text-white disabled:opacity-50">
           {!measurements.length && <option value="">No measured GHI available</option>}
           {measurements.map(option => <option key={option.time} value={option.time}>{formatTimestamp(option.time)}</option>)}
         </select>
@@ -206,20 +201,20 @@ export default function ForecastDeltaCalculator({ stations, mode, from, to, refr
     <fieldset className="mt-6 min-w-0">
       <legend className="mb-2 text-sm font-medium text-slate-300">Reference time inputs</legend>
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
-        <NumericInput label="Current Delta" value={currentDelta} onChange={setCurrentDelta} unit="MW" placeholder="Enter value" />
-        <NumericInput label="Current GHI" value={currentGhiText} onChange={value => setCurrentGhiEdit({ key: currentEditKey, value })} unit="W/m²" />
-        <NumericInput label="GHI DA current" value={currentGhiDa} onChange={setCurrentGhiDa} unit="W/m²" placeholder="Enter value" />
-        <NumericInput label="Reference a" value={referenceA} onChange={setReferenceA} />
-        <NumericInput label="Reference b" value={referenceB} onChange={setReferenceB} />
+        <NumericInput label="Current Delta" value={currentDelta} onChange={value => updateSetting("currentDelta", value)} unit="MW" placeholder="Enter value" />
+        <NumericInput label="Current GHI" value={currentGhiText} onChange={value => updateSetting("currentGhiEdit", { key: currentEditKey, value })} unit="W/m²" />
+        <NumericInput label="GHI DA current" value={currentGhiDa} onChange={value => updateSetting("currentGhiDa", value)} unit="W/m²" placeholder="Enter value" />
+        <NumericInput label="Reference a" value={referenceA} onChange={value => updateSetting("referenceA", value)} />
+        <NumericInput label="Reference b" value={referenceB} onChange={value => updateSetting("referenceB", value)} />
       </div>
       {referenceDenominator === 0 && <p role="alert" className="mt-2 text-sm text-amber-200">Reference b must not be zero.</p>}
     </fieldset>
     <fieldset className="mt-6 min-w-0">
       <legend className="mb-2 text-sm font-medium text-slate-300">Future forecast inputs</legend>
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
-        <NumericInput label="GHI DA future" value={futureGhiDa} onChange={setFutureGhiDa} unit="W/m²" placeholder="Enter value" />
-        <NumericInput label="Future a" value={futureA} onChange={setFutureA} />
-        <NumericInput label="Future b" value={futureB} onChange={setFutureB} />
+        <NumericInput label="GHI DA future" value={futureGhiDa} onChange={value => updateSetting("futureGhiDa", value)} unit="W/m²" placeholder="Enter value" />
+        <NumericInput label="Future a" value={futureA} onChange={value => updateSetting("futureA", value)} />
+        <NumericInput label="Future b" value={futureB} onChange={value => updateSetting("futureB", value)} />
       </div>
       {futureDenominator === 0 && <p role="alert" className="mt-2 text-sm text-amber-200">Future b must not be zero.</p>}
     </fieldset>
@@ -232,11 +227,11 @@ export default function ForecastDeltaCalculator({ stations, mode, from, to, refr
         <p className="mt-2 text-xs text-slate-500">Future GHI values are editable. Each model remains separately sorted by GHI.</p></div>
     </div>
     <div className="mt-6 grid items-start gap-5 xl:grid-cols-2">
-      <ModelResults model="icon_ch1" runs={icon1Runs} activeRun={activeIcon1Run} onRunChange={setIcon1Run}
-        hours={icon1Hours} activeHour={activeIcon1Hour} onHourChange={setIcon1Hour} rows={icon1.rows}
+      <ModelResults model="icon_ch1" runs={icon1Runs} activeRun={activeIcon1Run} onRunChange={value => updateSetting("icon1Run", value)}
+        hours={icon1Hours} activeHour={activeIcon1Hour} onHourChange={value => updateSetting("icon1Hour", value)} rows={icon1.rows}
         onRowChange={(member, value) => updateFuture(icon1.key, member, value)} />
-      <ModelResults model="icon_ch2" runs={icon2Runs} activeRun={activeIcon2Run} onRunChange={setIcon2Run}
-        hours={icon2Hours} activeHour={activeIcon2Hour} onHourChange={setIcon2Hour} rows={icon2.rows}
+      <ModelResults model="icon_ch2" runs={icon2Runs} activeRun={activeIcon2Run} onRunChange={value => updateSetting("icon2Run", value)}
+        hours={icon2Hours} activeHour={activeIcon2Hour} onHourChange={value => updateSetting("icon2Hour", value)} rows={icon2.rows}
         onRowChange={(member, value) => updateFuture(icon2.key, member, value)} />
     </div>
   </section>;

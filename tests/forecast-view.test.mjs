@@ -22,7 +22,9 @@ vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/components/Switzerlan
 }).outputText, context);
 
 for (const mode of ['today', 'history']) test(`${mode} controls and map render before any storage data arrives`, () => {
-  const html = renderToStaticMarkup(React.createElement(context.exports.default, { mode, onModeChange: () => {} }));
+  const html = renderToStaticMarkup(React.createElement(context.exports.default, {
+    mode, onModeChange: () => {}, calculatorSession: { historyRange: null },
+  }));
   assert.match(html, /Forecast period/);
   assert.match(html, /Auto-update: every minute/);
   assert.match(html, /Map of Switzerland with canton boundaries/);
@@ -37,6 +39,14 @@ for (const mode of ['today', 'history']) test(`${mode} controls and map render b
     assert.match(html, /To \(UTC day\)/);
     assert.match(html, /Show range/);
   }
+});
+
+test('the saved historical range is applied to the date controls on remount', () => {
+  const html = renderToStaticMarkup(React.createElement(context.exports.default, {
+    mode: 'history', onModeChange: () => {}, calculatorSession: { historyRange: { from: '2026-10-10', to: '2026-10-11' } },
+  }));
+  assert.match(html, /type="date"[^>]+value="2026-10-10"/);
+  assert.match(html, /type="date"[^>]+value="2026-10-11"/);
 });
 
 test('GHI map station selections persist per period until logout', () => {

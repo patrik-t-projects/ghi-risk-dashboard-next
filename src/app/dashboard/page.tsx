@@ -9,6 +9,8 @@ import { supabase } from "@/lib/supabaseClient";
 import { defaultCustomDashboard, normalizeCustomDashboard, pinDashboardWidget,
   type CustomDashboardState, type DashboardWidget } from "@/lib/customDashboard";
 import { normalizeGhiForecastResolution, type GhiForecastResolution } from "@/lib/ghiResolution";
+import { clearCalculatorSession, emptyCalculatorSession, loadCalculatorSession, saveCalculatorSession,
+  type CalculatorSession } from "@/lib/ghiCalculatorSession";
 
 const SwitzerlandBeta = dynamic(() => import("@/components/SwitzerlandBeta"), {
   ssr: false,
@@ -72,6 +74,8 @@ export default function DashboardPage() {
   const [balanceMode, setBalanceMode] = useState<"today" | "history">("today");
   const [customDashboard, setCustomDashboard] = useState<CustomDashboardState>(defaultCustomDashboard);
   const [ghiStationSelections, setGhiStationSelections] = useState<GhiStationSelections>(emptyStationSelections);
+  const [calculatorSession, setCalculatorSession] = useState(emptyCalculatorSession);
+  const [calculatorSessionId, setCalculatorSessionId] = useState("");
   const [ghiResolution, setGhiResolution] = useState<GhiForecastResolution>("hourly");
 
   useEffect(() => {
@@ -83,8 +87,10 @@ export default function DashboardPage() {
         return;
       }
 
-      const { data: profile, error: profileError } = await supabase
-        .from("account_usernames").select("username").eq("user_id", data.user.id).maybeSingle();
+      const [{ data: profile, error: profileError }, claimResult] = await Promise.all([
+        supabase.from("account_usernames").select("username").eq("user_id", data.user.id).maybeSingle(),
+        supabase.auth.getClaims().catch(() => null),
+      ]);
       if (!profileError && !profile) {
         router.replace("/account");
         return;
@@ -102,6 +108,11 @@ export default function DashboardPage() {
         const stored = localStorage.getItem(`energy-dashboard-ghi-stations:${data.user.id}`);
         setGhiStationSelections(stored ? normalizeStationSelections(JSON.parse(stored)) : emptyStationSelections());
       } catch { setGhiStationSelections(emptyStationSelections()); }
+      const claims = claimResult?.data?.claims;
+      if (claims?.sub === data.user.id && claims.session_id) {
+        setCalculatorSessionId(claims.session_id);
+        setCalculatorSession(loadCalculatorSession(data.user.id, claims.session_id));
+      }
       setUser(data.user);
       setLoading(false);
     }
@@ -157,9 +168,19 @@ export default function DashboardPage() {
     });
   }
 
+  function updateCalculatorSession(next: CalculatorSession) {
+    setCalculatorSession(next);
+    if (user && calculatorSessionId) saveCalculatorSession(user.id, calculatorSessionId, next);
+  }
+
   async function handleSignOut() {
-    if (user) localStorage.removeItem(`energy-dashboard-ghi-stations:${user.id}`);
+    if (user) {
+      clearCalculatorSession(user.id);
+      try { localStorage.removeItem(`energy-dashboard-ghi-stations:${user.id}`); } catch {}
+    }
     setGhiStationSelections(emptyStationSelections());
+    setCalculatorSession(emptyCalculatorSession());
+    setCalculatorSessionId("");
     await supabase.auth.signOut();
     router.replace("/login");
   }
@@ -349,6 +370,7 @@ export default function DashboardPage() {
             showImbalanceForecast={user?.id !== USER01_ID} />}
           {activeView === "switzerland-beta" && <SwitzerlandBeta mode={betaMode} onModeChange={setBetaMode}
             selected={ghiStationSelections[betaMode]} onSelectedChange={stations => saveGhiStationSelection(betaMode, stations)}
+            calculatorSession={calculatorSession} onCalculatorSessionChange={updateCalculatorSession}
             onPin={pinWidget} isPinned={isPinned} resolution={ghiResolution} />}
           {activeView === "fog-map" && <FogMap resolution={ghiResolution} />}
           {activeView === "empty" && (

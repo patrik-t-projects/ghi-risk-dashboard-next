@@ -5,6 +5,7 @@ import { exportPlotsPdf, exportPlotsPng, saveDownload } from "@/lib/forecastExpo
 import type { ForecastCatalog } from "@/lib/forecastCsv";
 import type { DashboardWidget } from "@/lib/customDashboard";
 import type { GhiForecastResolution } from "@/lib/ghiResolution";
+import type { CalculatorSession } from "@/lib/ghiCalculatorSession";
 import ForecastDeltaCalculator from "./ForecastDeltaCalculator";
 import StationPlots from "./StationPlots";
 import styles from "./SwitzerlandBeta.module.css";
@@ -14,9 +15,11 @@ type Cantons = { features: { properties: { shapeName: string }; geometry: Geomet
 type Lakes = { features: { properties: { name: string }; geometry: Geometry }[] };
 const rings = (geometry: Geometry): Point[][] => geometry.type === "Polygon" ? geometry.coordinates : geometry.coordinates.flat();
 const project = ([longitude, latitude]: Point): Point => [longitude * Math.PI / 180, -Math.log(Math.tan(Math.PI / 4 + latitude * Math.PI / 360))];
-export default function SwitzerlandBeta({ mode, onModeChange, selected = [], onSelectedChange, onPin, isPinned, resolution }: { mode: "today" | "history";
+export default function SwitzerlandBeta({ mode, onModeChange, selected = [], onSelectedChange, onPin, isPinned, resolution,
+  calculatorSession, onCalculatorSessionChange }: { mode: "today" | "history";
   onModeChange: (mode: "today" | "history") => void; selected?: string[]; onSelectedChange?: (stations: string[]) => void;
-  onPin?: (widget: DashboardWidget) => void; isPinned?: (widgetId: string) => boolean; resolution: GhiForecastResolution }) {
+  onPin?: (widget: DashboardWidget) => void; isPinned?: (widgetId: string) => boolean; resolution: GhiForecastResolution;
+  calculatorSession: CalculatorSession; onCalculatorSessionChange: (settings: CalculatorSession) => void }) {
   const yesterday = () => new Date(Date.now() - 86400000).toISOString().slice(0, 10);
   const [catalog, setCatalog] = useState<ForecastCatalog | null>(null);
   const [cantons, setCantons] = useState<Cantons | null>(null);
@@ -26,9 +29,10 @@ export default function SwitzerlandBeta({ mode, onModeChange, selected = [], onS
   const [catalogError, setCatalogError] = useState("");
   const [mapError, setMapError] = useState("");
   const [attempt, setAttempt] = useState(0);
-  const [from, setFrom] = useState(yesterday);
-  const [to, setTo] = useState(yesterday);
-  const [range, setRange] = useState(() => ({ from: yesterday(), to: yesterday() }));
+  const [defaultHistoryDay] = useState(yesterday);
+  const range = calculatorSession.historyRange ?? { from: defaultHistoryDay, to: defaultHistoryDay };
+  const [from, setFrom] = useState(range.from);
+  const [to, setTo] = useState(range.to);
   const [loading, setLoading] = useState(true);
   const [checked, setChecked] = useState("");
   const [mapView, setMapView] = useState({ x: 0, y: 0, width: 1000, height: 550 });
@@ -142,7 +146,12 @@ export default function SwitzerlandBeta({ mode, onModeChange, selected = [], onS
     </div>
     <div className="mb-5 rounded-xl border border-white/10 bg-white/[0.02] p-4">
       <div className="flex flex-wrap items-center justify-between gap-3"><div className="flex gap-2" role="tablist" aria-label="Forecast period">{(["today", "history"] as const).map(view => <button key={view} type="button" role="tab" aria-selected={mode === view} onClick={() => onModeChange(view)} className={`rounded-lg px-4 py-2 text-sm ${mode === view ? "bg-cyan-400/15 text-cyan-200" : "text-slate-400 hover:bg-white/5"}`}>{view === "today" ? "Today" : "Historical"}</button>)}</div><div className="flex items-center gap-3 text-xs text-slate-400"><span>Auto-update: every minute{checked ? ` · Checked ${checked} UTC` : ""}</span><button type="button" className="rounded border border-white/15 px-3 py-2 hover:text-white" onClick={() => setAttempt(n => n + 1)}>Refresh</button></div></div>
-      {mode === "history" && <form className="mt-4 flex flex-wrap items-end gap-3" onSubmit={event => { event.preventDefault(); if (from > to) { setRangeError("The start date must be on or before the end date."); return; } setRangeError(""); setRange({ from, to }); }}>
+      {mode === "history" && <form className="mt-4 flex flex-wrap items-end gap-3" onSubmit={event => {
+        event.preventDefault();
+        if (from > to) { setRangeError("The start date must be on or before the end date."); return; }
+        setRangeError("");
+        onCalculatorSessionChange({ ...calculatorSession, historyRange: { from, to } });
+      }}>
         <label className="text-xs text-slate-400">From (UTC day)<input type="date" required value={from} max={to || today} onChange={e => setFrom(e.target.value)} className="mt-1 block rounded border border-white/20 bg-[#0d1d2b] px-3 py-2 text-sm text-white [color-scheme:dark]" /></label>
         <label className="text-xs text-slate-400">To (UTC day)<input type="date" required value={to} min={from} max={today} onChange={e => setTo(e.target.value)} className="mt-1 block rounded border border-white/20 bg-[#0d1d2b] px-3 py-2 text-sm text-white [color-scheme:dark]" /></label>
         <button type="submit" className="rounded-lg bg-cyan-400 px-4 py-2 text-sm font-semibold text-slate-950">Show range</button>
@@ -182,6 +191,8 @@ export default function SwitzerlandBeta({ mode, onModeChange, selected = [], onS
     {selectedStations.map(station => <StationPlots key={station.id} station={station} mode={mode} from={activeFrom} to={activeTo} refreshToken={attempt} onClose={() => choose(station.id)} onPin={onPin} isPinned={isPinned} resolution={resolution} />)}
     {selectedStations.length === 0 && <div className="mt-5 rounded-xl border border-dashed border-white/10 p-7 text-center text-sm text-slate-400">Click a red station marker to open its plots. Click again to hide them.</div>}
     </>}
-    {workspace === "calculator" && catalog && <ForecastDeltaCalculator stations={catalog.stations} mode={mode} from={activeFrom} to={activeTo} refreshToken={attempt} />}
+    {workspace === "calculator" && catalog && <ForecastDeltaCalculator stations={catalog.stations} mode={mode} from={activeFrom} to={activeTo}
+      refreshToken={attempt} settings={calculatorSession[mode]}
+      onSettingsChange={settings => onCalculatorSessionChange({ ...calculatorSession, [mode]: settings })} />}
   </div>;
 }
