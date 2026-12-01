@@ -54,11 +54,14 @@ test('calculator keeps ICON1 and ICON2 member values separate for the selected f
   assert.equal(icon1[10].member, 'member_10');
 });
 
-test('calculator applies both GHI DA values and rejects a zero denominator', () => {
+test('calculator applies independent reference and future coefficients and rejects zero denominators', () => {
   const base = calculator.deltaAussp(100, 9, 125, 500, 450);
   assert.equal(base, 96.4);
   assert.equal(calculator.predictedDelta(base, 9, 125, 600, 550), 100);
+  assert.equal(calculator.predictedDelta(base, 18, 100, 600, 550), 105.4);
+  assert.equal(calculator.predictedDelta(base, 18, 100, 575, 550), 100.9);
   assert.equal(calculator.deltaAussp(100, 9, 0, 500, 450), null);
+  assert.equal(calculator.predictedDelta(null, 18, 100, 600, 550), null);
   assert.equal(calculator.predictedDelta(base, 9, 0, 600, 550), null);
 });
 
@@ -66,6 +69,12 @@ test('calculator UI exposes editable inputs, control marking and descending GHI 
   const source = fs.readFileSync('src/components/ForecastDeltaCalculator.tsx', 'utf8');
   assert.match(source, /GHI DA current/);
   assert.match(source, /GHI DA future/);
+  assert.match(source, /label="Reference a" value=\{referenceA\} onChange=\{setReferenceA\}/);
+  assert.match(source, /label="Reference b" value=\{referenceB\} onChange=\{setReferenceB\}/);
+  assert.match(source, /label="Future a" value=\{futureA\} onChange=\{setFutureA\}/);
+  assert.match(source, /label="Future b" value=\{futureB\} onChange=\{setFutureB\}/);
+  assert.match(source, /deltaAussp\(numberValue\(currentDelta\), numberValue\(referenceA\), referenceDenominator,/);
+  assert.match(source, /predictedDelta\(baseDelta, futureNumerator, futureDenominator,/);
   assert.match(source, /Future GHI \[W\/m²\]/);
   assert.match(source, /model="icon_ch1"/);
   assert.match(source, /model="icon_ch2"/);
