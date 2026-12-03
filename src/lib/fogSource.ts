@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { createClient } from "@supabase/supabase-js";
 import { parseFogCsv, type FogData } from "./fogCsv";
 
-export type FogRuntimeSlot = "day-ahead" | "intraday-00" | "intraday-06";
+export type FogRuntimeSlot = "day-ahead" | "intraday-00";
 export type FogRuntimeOption = { slot: FogRuntimeSlot; runtime: string; available: boolean };
 
 export class FogSourceError extends Error {
@@ -18,15 +18,14 @@ function storage() {
   }).storage.from("forecast-data");
 }
 
-const iso = (date: Date, hour: number) => `${date.toISOString().slice(0, 10)}T${String(hour).padStart(2, "0")}:00:00Z`;
+const midnightUtc = (date: Date) => `${date.toISOString().slice(0, 10)}T00:00:00Z`;
 
 export function fogRuntimeOptions(now = new Date()): FogRuntimeOption[] {
   const today = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
   const yesterday = new Date(today); yesterday.setUTCDate(yesterday.getUTCDate() - 1);
   return [
-    { slot: "day-ahead", runtime: iso(yesterday, 0), available: false },
-    { slot: "intraday-00", runtime: iso(today, 0), available: false },
-    { slot: "intraday-06", runtime: iso(today, 6), available: false },
+    { slot: "day-ahead", runtime: midnightUtc(yesterday), available: false },
+    { slot: "intraday-00", runtime: midnightUtc(today), available: false },
   ];
 }
 

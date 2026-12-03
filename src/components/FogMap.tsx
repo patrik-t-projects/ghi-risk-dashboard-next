@@ -31,7 +31,7 @@ const rings = (geometry: Geometry): Point[][] => geometry.type === "Polygon" ? g
 const project = ([longitude, latitude]: Point): Point => [longitude * Math.PI / 180, -Math.log(Math.tan(Math.PI / 4 + latitude * Math.PI / 360))];
 const formatRuntime = (runtime: string) => `${runtime.slice(8, 10)}.${runtime.slice(5, 7)}. ${Number(runtime.slice(11, 13))} UTC`;
 const formatTime = (time: string) => `${time.slice(8, 10)}.${time.slice(5, 7)}.${time.slice(0, 4)} · ${time.slice(11, 16)} UTC`;
-const SLOT_LABELS: Record<FogRuntimeSlot, string> = { "day-ahead": "Day-Ahead 0 UTC", "intraday-00": "Intraday 0 UTC", "intraday-06": "Intraday 6 UTC" };
+const SLOT_LABELS: Record<FogRuntimeSlot, string> = { "day-ahead": "Day-Ahead 0 UTC", "intraday-00": "Intraday 0 UTC" };
 
 function probabilityAt(records: FogDisplayRecord[], longitude: number, latitude: number): number {
   let weighted = 0; let total = 0;

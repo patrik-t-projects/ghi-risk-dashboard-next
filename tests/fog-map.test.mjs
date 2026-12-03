@@ -44,9 +44,10 @@ test('Fog map Beta follows GHI map in dashboard navigation and renders locally',
   assert.match(source, /activeView === "fog-map" && <FogMap resolution={ghiResolution} \/>/);
 });
 
-test('Fog map includes all confirmed runtime choices and detailed hover fields', () => {
+test('Fog map labels the two 00 UTC choices and includes detailed hover fields', () => {
   const source = fs.readFileSync('src/components/FogMap.tsx', 'utf8');
-  for (const label of ['Day-Ahead 0 UTC', 'Intraday 0 UTC', 'Intraday 6 UTC']) assert.match(source, new RegExp(label));
+  for (const label of ['Day-Ahead 0 UTC', 'Intraday 0 UTC']) assert.match(source, new RegExp(label));
+  assert.doesNotMatch(source, /intraday-06|Intraday 6 UTC/);
   for (const label of ['Fog probability', 'PLZ', 'Grid point', 'Grid elevation', 'Model level', 'Level height']) assert.match(source, new RegExp(label));
   assert.match(source, /switzerland-postcode-boundaries\.geojson/);
 });
