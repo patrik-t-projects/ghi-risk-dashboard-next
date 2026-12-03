@@ -18,6 +18,7 @@ function compile(file, require = () => { throw Error('Unexpected dependency'); }
 }
 
 const parser = compile('src/lib/controlAreaBalanceCsv.ts');
+const axes = compile('src/lib/controlAreaBalanceAxes.ts');
 const customDashboard = compile('src/lib/customDashboard.ts');
 const exporter = compile('src/lib/controlAreaBalanceExport.ts', name => {
   if (name === './forecastExport') return { saveDownload: () => {} };
@@ -143,6 +144,9 @@ test('chart defines units, moving unified hover and a vertical cursor line', () 
   assert.match(source, /color: "#2563eb"/);
   assert.match(source, /Imbalance \[MW\]/);
   assert.match(source, /AEP \[EUR\/MWh\]/);
+  assert.match(source, /range: \[\.\.\.yRanges\.imbalance\]/);
+  assert.match(source, /range: \[\.\.\.yRanges\.aep\]/);
+  assert.match(source, /element\.on\("plotly_relayout", syncVerticalAxes\)/);
   assert.match(source, /hovermode: "x unified"/);
   assert.match(source, /showspikes: true/);
   assert.match(source, /spikemode: "across"/);
@@ -161,4 +165,28 @@ test('chart defines units, moving unified hover and a vertical cursor line', () 
   assert.match(component, /PNG — current plot/);
   assert.match(component, /PDF — current plot/);
   assert.match(component, /CSV — displayed values/);
+});
+
+test('imbalance and AEP ranges keep zero aligned without clipping either series', () => {
+  const zeroPosition = ([min, max]) => -min / (max - min);
+  const cases = [
+    [[-140, 10], [520, 55], [null, -5]],
+    [[-140, 10], [-90, 55]],
+    [[10, 450], [30, 200]],
+    [[-10, -4], [-75, -15]],
+    [[null, 5], [null, 80]],
+    [[0, null], [null, 0]],
+  ];
+  for (const pairs of cases) {
+    const rows = pairs.map(([imbalance, aep]) => ({ imbalance, aep }));
+    const ranges = axes.balanceAxisRanges(rows);
+    assert.ok(Math.abs(zeroPosition(ranges.imbalance) - zeroPosition(ranges.aep)) < 1e-12);
+    for (const metric of ['imbalance', 'aep']) {
+      const [min, max] = ranges[metric];
+      assert.ok(Number.isFinite(min) && Number.isFinite(max) && min < max);
+      assert.ok(rows.every(row => row[metric] === null || (row[metric] >= min && row[metric] <= max)));
+    }
+  }
+  assert.deepEqual(Array.from(axes.linkedBalanceAxisRange([-50, 150], [-100, 300], [-10, 30])), [-5, 15]);
+  assert.deepEqual(Array.from(axes.linkedBalanceAxisRange([-5, 15], [-10, 30], [-100, 300])), [-50, 150]);
 });

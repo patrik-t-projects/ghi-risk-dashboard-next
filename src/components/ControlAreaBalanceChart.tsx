@@ -2,7 +2,16 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { ControlAreaBalanceRow } from "@/lib/controlAreaBalanceCsv";
+import { balanceAxisRanges, linkedBalanceAxisRange } from "@/lib/controlAreaBalanceAxes";
 import PinnablePlotCard from "./PinnablePlotCard";
+
+type VerticalAxis = "yaxis" | "yaxis2";
+type RelayoutListener = (update: Record<string, unknown>) => void;
+type BalancePlot = HTMLDivElement & {
+  layout?: Partial<Record<VerticalAxis, { range?: [number, number] }>>;
+  on(event: "plotly_relayout", listener: RelayoutListener): void;
+  removeListener(event: "plotly_relayout", listener: RelayoutListener): void;
+};
 
 const QUARTER_HOUR_MS = 15 * 60 * 1000;
 const HALF_INTERVAL_MS = QUARTER_HOUR_MS / 2;
@@ -20,6 +29,7 @@ export default function ControlAreaBalanceChart({ rows, from, to, height = 590, 
   const [error, setError] = useState(false);
   const [nowMinute, setNowMinute] = useState(currentUtcMinute);
   const plotTimes = useMemo(() => rows.map(row => row.time.replace(/Z$/, "")), [rows]);
+  const yRanges = useMemo(() => balanceAxisRanges(rows), [rows]);
   const period = `${from}-${to}`;
   const xRange = useMemo(() => [
     new Date(Date.parse(`${from}T00:00:00Z`) - HALF_INTERVAL_MS).toISOString().replace(/Z$/, ""),
@@ -37,15 +47,17 @@ export default function ControlAreaBalanceChart({ rows, from, to, height = 590, 
   }, []);
 
   useEffect(() => {
-    const element = container.current;
+    const element = container.current as BalancePlot | null;
     if (!element) return;
     let disposed = false;
     let observer: ResizeObserver | undefined;
+    let syncVerticalAxes: RelayoutListener | undefined;
     let frame = 0;
     async function draw() {
       try {
         const { default: Plotly } = await import("plotly.js/dist/plotly-basic.min.js");
         if (disposed || !element) return;
+        const verticalRevision = `${period}:${yRanges.imbalance}:${yRanges.aep}`;
         await Plotly.react(element, [
           { type: "bar", name: "Imbalance", x: plotTimes, y: rows.map(row => row.imbalance),
             width: QUARTER_HOUR_MS, marker: { color: "#94a3b8" }, opacity: 0.82,
@@ -59,8 +71,10 @@ export default function ControlAreaBalanceChart({ rows, from, to, height = 590, 
           xaxis: { title: { text: "Datetime UTC" }, type: "date", range: xRange, tickformat: "%d %b<br>%H:%M",
             hoverformat: "%d.%m.%Y, %H:%M UTC", gridcolor: "#e5e7eb", rangeslider: { visible: false },
             showspikes: true, spikemode: "across", spikesnap: "cursor", spikedash: "dot", spikecolor: "#475569", spikethickness: 1 },
-          yaxis: { title: { text: "Imbalance [MW]" }, zeroline: true, zerolinecolor: "#64748b", gridcolor: "#e5e7eb" },
-          yaxis2: { title: { text: "AEP [EUR/MWh]" }, overlaying: "y", side: "right", showgrid: false, zeroline: false },
+          yaxis: { title: { text: "Imbalance [MW]" }, range: [...yRanges.imbalance], uirevision: verticalRevision,
+            zeroline: true, zerolinecolor: "#64748b", gridcolor: "#e5e7eb" },
+          yaxis2: { title: { text: "AEP [EUR/MWh]" }, range: [...yRanges.aep], uirevision: verticalRevision,
+            overlaying: "y", side: "right", showgrid: false, zeroline: false },
           shapes: [{ type: "line", xref: "x", yref: "paper", x0: nowMinute, x1: nowMinute, y0: 0, y1: 1,
             line: { color: "#000000", width: 1.5 } }],
           annotations: [{ x: nowMinute, xref: "x", y: 1, yref: "paper", xanchor: "center", yanchor: "bottom", showarrow: false,
@@ -71,6 +85,31 @@ export default function ControlAreaBalanceChart({ rows, from, to, height = 590, 
           uirevision: period,
         }, { responsive: true, displaylogo: false, scrollZoom: true, toImageButtonOptions: { filename: `ch-imbalance-aep-${period}`, scale: 2 } });
         if (disposed) return;
+        const originalRanges = { yaxis: yRanges.imbalance, yaxis2: yRanges.aep };
+        let syncing = false;
+        syncVerticalAxes = update => {
+          if (disposed || syncing) return;
+          const changed = (axis: VerticalAxis) => [`${axis}.range`, `${axis}.range[0]`, `${axis}.range[1]`]
+            .some(key => key in update);
+          let aligned: Record<string, unknown>;
+          if (update["yaxis.autorange"] === true || update["yaxis2.autorange"] === true) {
+            aligned = { "yaxis.range": [...originalRanges.yaxis], "yaxis2.range": [...originalRanges.yaxis2],
+              "yaxis.autorange": false, "yaxis2.autorange": false };
+          } else {
+            const source = changed("yaxis") ? "yaxis" : changed("yaxis2") ? "yaxis2" : null;
+            if (!source) return;
+            const target = source === "yaxis" ? "yaxis2" : "yaxis";
+            const sourceRange = element.layout?.[source]?.range;
+            const targetRange = element.layout?.[target]?.range;
+            if (!sourceRange?.every(Number.isFinite) || !targetRange?.every(Number.isFinite)) return;
+            const range = linkedBalanceAxisRange(sourceRange, originalRanges[source], originalRanges[target]);
+            if (range.every((bound, index) => Math.abs(bound - targetRange[index]) <= Math.max(1, Math.abs(bound)) * 1e-10)) return;
+            aligned = { [`${target}.range`]: range };
+          }
+          syncing = true;
+          void Plotly.relayout(element, aligned).catch(() => undefined).finally(() => { syncing = false; });
+        };
+        element.on("plotly_relayout", syncVerticalAxes);
         observer = new ResizeObserver(() => {
           cancelAnimationFrame(frame);
           frame = requestAnimationFrame(() => {
@@ -88,8 +127,9 @@ export default function ControlAreaBalanceChart({ rows, from, to, height = 590, 
     void draw();
     return () => {
       disposed = true; observer?.disconnect(); cancelAnimationFrame(frame);
+      if (syncVerticalAxes) element.removeListener("plotly_relayout", syncVerticalAxes);
     };
-  }, [rows, period, plotTimes, xRange, height, fillHeight, nowMinute]);
+  }, [rows, period, plotTimes, xRange, yRanges, height, fillHeight, nowMinute]);
 
   if (error) return <div role="alert" className="rounded-xl border border-amber-300/20 p-8 text-amber-100">The imbalance chart could not be rendered.</div>;
   return <PinnablePlotCard tone="light" onPin={onPin} pinned={pinned} className={fillHeight ? "flex h-full min-h-0 flex-col" : ""}>
