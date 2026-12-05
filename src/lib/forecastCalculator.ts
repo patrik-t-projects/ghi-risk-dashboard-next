@@ -2,6 +2,72 @@ import type { ForecastSegments, ForecastSeries } from "./forecastCsv";
 
 export type CalculatorForecast = { member: string; label: string; ghi: number | null; control: boolean };
 export type CalculatorModel = "icon_ch1" | "icon_ch2";
+export type CalculatorDayInputs = { ghiDa: number[]; pvFeedIn: number[] };
+export type CalculatorQuarter = { ghiDa: number; factor: number | null };
+export type DeltaRange = { min: number; max: number };
+
+const QUARTERS_PER_DAY = 96;
+const MINUTES_PER_QUARTER = 15;
+export const PV_FACTOR_DENOMINATOR = 125;
+
+function pasteLines(text: string): string[] {
+  return text.replace(/^\uFEFF/, "").replace(/[\r\n]+$/, "").split(/\r\n|\n|\r/);
+}
+
+function pasteColumn(text: string, label: string, counts: number[]): number[] {
+  const lines = pasteLines(text);
+  if (!counts.includes(lines.length)) throw new Error(`${label} needs ${counts.join(" or ")} values. Found ${lines.length}.`);
+  return lines.map((line, index) => {
+    const value = line.trim();
+    const number = Number(value.replace(",", "."));
+    if (!/^[+-]?(?:\d+(?:[.,]\d+)?|[.,]\d+)(?:e[+-]?\d+)?$/i.test(value) || !Number.isFinite(number)) {
+      throw new Error(`${label} row ${index + 1} must contain a number.`);
+    }
+    return number;
+  });
+}
+
+export function splitDailyPaste(text: string): { ghiDa: string; pvFeedIn: string } | null {
+  const rows = pasteLines(text).map(line => line.split("\t"));
+  if (!rows.every(row => row.length === 2)) return null;
+  return { ghiDa: rows.map(row => row[0]).join("\n"), pvFeedIn: rows.map(row => row[1]).join("\n") };
+}
+
+export function parseCalculatorDayInputs(ghiDaText: string, pvText: string): CalculatorDayInputs {
+  const ghiDa = pasteColumn(ghiDaText, "GHI DA", [24, QUARTERS_PER_DAY]);
+  return {
+    ghiDa: ghiDa.length === 24 ? ghiDa.flatMap(value => [value, value, value, value]) : ghiDa,
+    pvFeedIn: pasteColumn(pvText, "PV Einspeisung", [QUARTERS_PER_DAY]),
+  };
+}
+
+export function isCalculatorDayInputs(value: unknown): value is CalculatorDayInputs {
+  if (!value || typeof value !== "object") return false;
+  const { ghiDa, pvFeedIn } = value as Partial<CalculatorDayInputs>;
+  return [ghiDa, pvFeedIn].every(column => Array.isArray(column) && column.length === QUARTERS_PER_DAY && column.every(Number.isFinite));
+}
+
+export function referenceTimesForDay(day: string): string[] {
+  const midnight = Date.parse(`${day}T00:00:00Z`);
+  if (!Number.isFinite(midnight)) return [];
+  return Array.from({ length: QUARTERS_PER_DAY }, (_, index) =>
+    new Date(midnight + index * MINUTES_PER_QUARTER * 60000).toISOString().replace(".000Z", "Z"));
+}
+
+export function calculatorQuarterAt(inputs: CalculatorDayInputs | undefined, time: string): CalculatorQuarter | null {
+  if (!inputs || !time) return null;
+  const index = (Number(time.slice(11, 13)) * 60 + Number(time.slice(14, 16))) / MINUTES_PER_QUARTER;
+  const ghiDa = inputs.ghiDa[index];
+  const pv = inputs.pvFeedIn[index];
+  if (!Number.isFinite(ghiDa) || !Number.isFinite(pv)) return null;
+  const factor = pv / ghiDa * PV_FACTOR_DENOMINATOR;
+  return { ghiDa, factor: Number.isFinite(factor) ? factor : null };
+}
+
+export function calculatorHourQuarters(inputs: CalculatorDayInputs | undefined, hour: string): (CalculatorQuarter | null)[] {
+  if (!inputs || !hour) return [];
+  return ["00", "15", "30", "45"].map(minute => calculatorQuarterAt(inputs, `${hour.slice(0, 13)}:${minute}:00Z`));
+}
 
 const memberIds = (model: CalculatorModel) => ["control", ...Array.from({ length: model === "icon_ch1" ? 10 : 20 }, (_, index) => `member_${index + 1}`)];
 
@@ -79,12 +145,27 @@ export function futureGhiValues(segments: ForecastSegments, model: CalculatorMod
   }));
 }
 
-export function deltaAussp(currentDelta: number, a: number, b: number, currentGhi: number, currentGhiDa: number): number | null {
-  if (![currentDelta, a, b, currentGhi, currentGhiDa].every(Number.isFinite) || b === 0) return null;
-  return currentDelta - a / b * (currentGhi - currentGhiDa);
+function ghiAdjustment(ghi: number, quarter: CalculatorQuarter | null): number | null {
+  if (!quarter || quarter.factor === null || !Number.isFinite(ghi)) return null;
+  const adjustment = (quarter.factor / PV_FACTOR_DENOMINATOR) * (ghi - quarter.ghiDa);
+  return Number.isFinite(adjustment) ? adjustment : null;
 }
 
-export function predictedDelta(baseDelta: number | null, a: number, b: number, futureGhi: number, futureGhiDa: number): number | null {
-  if (baseDelta === null || ![a, b, futureGhi, futureGhiDa].every(Number.isFinite) || b === 0) return null;
-  return baseDelta + a / b * (futureGhi - futureGhiDa);
+export function deltaAussp(currentDelta: number, currentGhi: number, quarter: CalculatorQuarter | null): number | null {
+  const adjustment = ghiAdjustment(currentGhi, quarter);
+  return Number.isFinite(currentDelta) && adjustment !== null ? currentDelta - adjustment : null;
+}
+
+export function predictedDeltaRange(baseDelta: number | null, futureGhi: number, quarters: (CalculatorQuarter | null)[]): DeltaRange | null {
+  if (baseDelta === null || quarters.length !== 4) return null;
+  let min = Infinity;
+  let max = -Infinity;
+  for (const quarter of quarters) {
+    const adjustment = ghiAdjustment(futureGhi, quarter);
+    if (adjustment === null) return null;
+    const delta = baseDelta + adjustment;
+    min = Math.min(min, delta);
+    max = Math.max(max, delta);
+  }
+  return { min, max };
 }

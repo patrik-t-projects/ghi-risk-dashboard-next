@@ -1,3 +1,5 @@
+import { isCalculatorDayInputs, type CalculatorDayInputs } from "./forecastCalculator";
+
 const inputDefaults = {
   stationId: "CHZ",
   currentTime: "",
@@ -6,16 +8,10 @@ const inputDefaults = {
   icon1Hour: "",
   icon2Hour: "",
   currentDelta: "",
-  referenceA: "9",
-  referenceB: "125",
-  futureA: "9",
-  futureB: "125",
-  currentGhiDa: "",
-  futureGhiDa: "",
 };
 
 export type CalculatorSettings = typeof inputDefaults & {
-  currentGhiEdit: { key: string; value: string } | null;
+  currentGhiEdits: Record<string, string>;
   futureEdits: Record<string, Record<string, string>>;
 };
 
@@ -23,20 +19,26 @@ export type CalculatorSession = {
   today: CalculatorSettings;
   history: CalculatorSettings;
   historyRange: { from: string; to: string } | null;
+  dailyInputs: Record<string, CalculatorDayInputs>;
 };
 
-const defaultSettings = (): CalculatorSettings => ({ ...inputDefaults, currentGhiEdit: null, futureEdits: {} });
+const defaultSettings = (): CalculatorSettings => ({ ...inputDefaults, currentGhiEdits: {}, futureEdits: {} });
 
 export const emptyCalculatorSession = (): CalculatorSession => ({
   today: defaultSettings(),
   history: defaultSettings(),
   historyRange: null,
+  dailyInputs: {},
 });
 
 const storageKey = (userId: string) => `energy-dashboard-ghi-calculator:${userId}`;
 
 function record(value: unknown): Record<string, unknown> {
   return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
+}
+
+function stringValues(value: unknown): Record<string, string> {
+  return Object.fromEntries(Object.entries(record(value)).filter((entry): entry is [string, string] => typeof entry[1] === "string"));
 }
 
 function normalizeSettings(value: unknown): CalculatorSettings {
@@ -47,14 +49,12 @@ function normalizeSettings(value: unknown): CalculatorSettings {
     if (typeof input === "string") settings[key] = input;
   }
 
-  const currentEdit = record(stored.currentGhiEdit);
-  if (typeof currentEdit.key === "string" && typeof currentEdit.value === "string") {
-    settings.currentGhiEdit = { key: currentEdit.key, value: currentEdit.value };
+  settings.currentGhiEdits = stringValues(stored.currentGhiEdits);
+  const previousEdit = record(stored.currentGhiEdit);
+  if (typeof previousEdit.key === "string" && typeof previousEdit.value === "string") {
+    settings.currentGhiEdits = { [previousEdit.key]: previousEdit.value, ...settings.currentGhiEdits };
   }
-  settings.futureEdits = Object.fromEntries(Object.entries(record(stored.futureEdits)).map(([key, edits]) => [
-    key,
-    Object.fromEntries(Object.entries(record(edits)).filter((entry): entry is [string, string] => typeof entry[1] === "string")),
-  ]));
+  settings.futureEdits = Object.fromEntries(Object.entries(record(stored.futureEdits)).map(([key, edits]) => [key, stringValues(edits)]));
   return settings;
 }
 
@@ -68,12 +68,14 @@ export function loadCalculatorSession(userId: string, sessionId: string): Calcul
   try {
     const stored = record(JSON.parse(localStorage.getItem(storageKey(userId)) ?? "null"));
     if (stored.sessionId !== sessionId) return emptyCalculatorSession();
-    const { today, history, historyRange } = record(stored.settings);
+    const { today, history, historyRange, dailyInputs } = record(stored.settings);
     const { from, to } = record(historyRange);
     return {
       today: normalizeSettings(today),
       history: normalizeSettings(history),
       historyRange: isUtcDay(from) && isUtcDay(to) && from <= to ? { from, to } : null,
+      dailyInputs: Object.fromEntries(Object.entries(record(dailyInputs))
+        .filter((entry): entry is [string, CalculatorDayInputs] => isUtcDay(entry[0]) && isCalculatorDayInputs(entry[1]))),
     };
   } catch {
     return emptyCalculatorSession();

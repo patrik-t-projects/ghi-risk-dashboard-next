@@ -193,6 +193,11 @@ export default function SwitzerlandBeta({ mode, onModeChange, selected = [], onS
     </>}
     {workspace === "calculator" && catalog && <ForecastDeltaCalculator stations={catalog.stations} mode={mode} from={activeFrom} to={activeTo}
       refreshToken={attempt} settings={calculatorSession[mode]}
-      onSettingsChange={settings => onCalculatorSessionChange({ ...calculatorSession, [mode]: settings })} />}
+      onSettingsChange={settings => onCalculatorSessionChange({ ...calculatorSession, [mode]: settings })}
+      dailyInputs={calculatorSession.dailyInputs}
+      onSaveDay={(day, inputs) => onCalculatorSessionChange({
+        ...calculatorSession,
+        dailyInputs: { ...calculatorSession.dailyInputs, [day]: inputs },
+      })} />}
   </div>;
 }
