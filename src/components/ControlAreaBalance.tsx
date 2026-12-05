@@ -4,24 +4,28 @@ import { useEffect, useRef, useState } from "react";
 import { fetchControlAreaBalance, type ControlAreaBalanceResponse } from "@/lib/controlAreaBalanceClient";
 import { exportControlAreaBalanceCsv, exportControlAreaBalancePdf, exportControlAreaBalancePng } from "@/lib/controlAreaBalanceExport";
 import { createBalanceWidget, imbalanceHtmlWidget, type DashboardWidget } from "@/lib/customDashboard";
+import { addCalendarDays, localDay, timeZoneLabel, zonedTimestamp, type DashboardTimeZone } from "@/lib/dashboardTime";
 import ControlAreaBalanceChart from "./ControlAreaBalanceChart";
 import ImbalanceForecastFrame from "./ImbalanceForecastFrame";
 import PinnablePlotCard from "./PinnablePlotCard";
 
-function defaultHistoryDay() {
-  const today = new Date().toISOString().slice(0, 10);
-  const yesterday = new Date(Date.now() - 86400000).toISOString().slice(0, 10);
+function defaultHistoryDay(today: string) {
+  const yesterday = addCalendarDays(today, -1);
   return yesterday.slice(0, 4) === today.slice(0, 4) ? yesterday : today;
 }
 
-export default function ControlAreaBalance({ mode, onModeChange, onPin, isPinned, showImbalanceForecast = true }: {
+export default function ControlAreaBalance({ mode, onModeChange, onPin, isPinned, showImbalanceForecast = true,
+  timeZone = "UTC", today = localDay(Date.now(), timeZone) }: {
   mode: "today" | "history";
   onModeChange: (mode: "today" | "history") => void;
   onPin?: (widget: DashboardWidget) => void;
   isPinned?: (widgetId: string) => boolean;
   showImbalanceForecast?: boolean;
+  timeZone?: DashboardTimeZone;
+  today?: string;
 }) {
-  const initialDay = defaultHistoryDay();
+  const initialDay = defaultHistoryDay(today);
+  const zoneLabel = timeZoneLabel(timeZone);
   const [from, setFrom] = useState(initialDay);
   const [to, setTo] = useState(initialDay);
   const [range, setRange] = useState({ from: initialDay, to: initialDay });
@@ -44,7 +48,7 @@ export default function ControlAreaBalance({ mode, onModeChange, onPin, isPinned
       try {
         const params: Record<string, string> = mode === "today" ? { view: "today" } : { view: "history", from: range.from, to: range.to };
         const result = await fetchControlAreaBalance(params, controller.signal);
-        if (!controller.signal.aborted) { setData(result); setChecked(new Date().toLocaleTimeString("en-GB", { timeZone: "UTC" })); }
+        if (!controller.signal.aborted) { setData(result); setChecked(zonedTimestamp(Date.now(), timeZone)); }
       } catch (caught) {
         if (!controller.signal.aborted) setError(caught instanceof Error ? caught.message : "Could not load Swissgrid data.");
       } finally { pending = false; if (!controller.signal.aborted) setLoading(false); }
@@ -53,9 +57,8 @@ export default function ControlAreaBalance({ mode, onModeChange, onPin, isPinned
     const interval = mode === "today" ? setInterval(load, 60000) : undefined;
     if (mode === "today") document.addEventListener("visibilitychange", load);
     return () => { controller.abort(); if (interval) clearInterval(interval); document.removeEventListener("visibilitychange", load); };
-  }, [mode, range, attempt]);
+  }, [mode, range, attempt, today, timeZone]);
 
-  const today = new Date().toISOString().slice(0, 10);
   const chartFrom = mode === "today" ? today : range.from;
   const chartTo = mode === "today" ? today : range.to;
   function toggleForecast() {
@@ -65,7 +68,7 @@ export default function ControlAreaBalance({ mode, onModeChange, onPin, isPinned
     if (!data?.rows.length || exporting) return;
     setExporting(format); setExportError("");
     try {
-      if (format === "csv") exportControlAreaBalanceCsv(data.rows, chartFrom, chartTo);
+      if (format === "csv") exportControlAreaBalanceCsv(data.rows, chartFrom, chartTo, timeZone);
       else {
         const chart = chartRegion.current?.querySelector<HTMLElement>("[data-control-area-balance-chart]");
         if (!chart) throw new Error("Wait for the plot to finish loading.");
@@ -81,7 +84,7 @@ export default function ControlAreaBalance({ mode, onModeChange, onPin, isPinned
       <div><p className="mb-2 text-[10px] font-semibold uppercase tracking-[0.22em] text-cyan-400">Swiss electricity system</p>
         <h2 className="text-2xl font-semibold tracking-tight">CH Imbalance &amp; AEP</h2>
         <p className="mt-2 text-sm text-slate-400">Quarter-hour Swiss control-area balance and balancing energy price.</p></div>
-      <div className="text-right text-xs text-slate-400"><p className="text-slate-200">UTC · 15-minute values</p></div>
+      <div className="text-right text-xs text-slate-400"><p className="text-slate-200">{zoneLabel} · 15-minute values</p></div>
     </div>
 
     <div className="mb-5 rounded-xl border border-white/10 bg-white/[0.02] p-4">
@@ -90,7 +93,7 @@ export default function ControlAreaBalance({ mode, onModeChange, onPin, isPinned
           {(["today", "history"] as const).map(view => <button key={view} type="button" role="tab" aria-selected={mode === view}
             onClick={() => onModeChange(view)} className={`rounded-lg px-4 py-2 text-sm ${mode === view ? "bg-cyan-400/15 text-cyan-200" : "text-slate-400 hover:bg-white/5"}`}>{view === "today" ? "Today" : "Historical"}</button>)}
         </div>
-        <div className="flex items-center gap-3 text-xs text-slate-400"><span>{mode === "today" ? "Auto-update: every minute" : "Historical CSV"}{checked ? ` · Checked ${checked} UTC` : ""}</span>
+        <div className="flex items-center gap-3 text-xs text-slate-400"><span>{mode === "today" ? "Auto-update: every minute" : "Historical CSV"}{checked ? ` · Checked ${checked}` : ""}</span>
           <button type="button" className="rounded border border-white/15 px-3 py-2 hover:text-white" onClick={() => setAttempt(value => value + 1)}>Refresh</button></div>
       </div>
       {mode === "history" && <form className="mt-4 flex flex-wrap items-end gap-3" onSubmit={event => {
@@ -98,9 +101,9 @@ export default function ControlAreaBalance({ mode, onModeChange, onPin, isPinned
         if (from > to) { setError("The start date must be on or before the end date."); return; }
         setRange({ from, to });
       }}>
-        <label className="text-xs text-slate-400">From (UTC day)<input type="date" required value={from} min={data?.availableFrom} max={to}
+        <label className="text-xs text-slate-400">From ({timeZone === "UTC" ? "UTC" : "Zurich"} day)<input type="date" required value={from} min={data?.availableFrom} max={to}
           onChange={event => setFrom(event.target.value)} className="mt-1 block rounded border border-white/20 bg-[#0d1d2b] px-3 py-2 text-sm text-white [color-scheme:dark]" /></label>
-        <label className="text-xs text-slate-400">To (UTC day)<input type="date" required value={to} min={from} max={data?.availableTo ?? new Date().toISOString().slice(0, 10)}
+        <label className="text-xs text-slate-400">To ({timeZone === "UTC" ? "UTC" : "Zurich"} day)<input type="date" required value={to} min={from} max={data?.availableTo ?? today}
           onChange={event => setTo(event.target.value)} className="mt-1 block rounded border border-white/20 bg-[#0d1d2b] px-3 py-2 text-sm text-white [color-scheme:dark]" /></label>
         <button type="submit" className="rounded-lg bg-cyan-400 px-4 py-2 text-sm font-semibold text-slate-950">Show range</button>
         {data && <span className="pb-2 text-xs text-slate-500">Available: {data.availableFrom} to {data.availableTo}</span>}
@@ -123,7 +126,7 @@ export default function ControlAreaBalance({ mode, onModeChange, onPin, isPinned
         </select>
       </div>
       {exportError && <div role="alert" className="mb-3 text-sm text-amber-200">{exportError}</div>}
-      <ControlAreaBalanceChart rows={data.rows} from={chartFrom} to={chartTo}
+      <ControlAreaBalanceChart rows={data.rows} from={chartFrom} to={chartTo} timeZone={timeZone}
         onPin={onPin ? () => onPin(balanceWidget) : undefined} pinned={isPinned?.(balanceWidget.id)} />
     </div>}
 
@@ -135,7 +138,7 @@ export default function ControlAreaBalance({ mode, onModeChange, onPin, isPinned
         <span className="text-lg text-slate-400" aria-hidden="true">{forecastOpen ? "−" : "+"}</span>
       </button>}>
       {forecastOpen && <div id="imbalance-forecast-panel" className="border-t border-white/10">
-        <ImbalanceForecastFrame height={720} />
+        <ImbalanceForecastFrame height={720} timeZone={timeZone} />
       </div>}
     </PinnablePlotCard>}
   </div>;

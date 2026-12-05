@@ -3,6 +3,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { ControlAreaBalanceRow } from "@/lib/controlAreaBalanceCsv";
 import { balanceAxisRanges, linkedBalanceAxisRange } from "@/lib/controlAreaBalanceAxes";
+import { calendarBounds, plotTime, zonedTimestamp, type DashboardTimeZone } from "@/lib/dashboardTime";
+import { localHoverTimes, plotTimeAxis, watchPlotTimeAxis } from "@/lib/plotTimeAxis";
 import PinnablePlotCard from "./PinnablePlotCard";
 
 type VerticalAxis = "yaxis" | "yaxis2";
@@ -22,8 +24,9 @@ function currentUtcMinute(): string {
   return now.toISOString().replace(/Z$/, "");
 }
 
-export default function ControlAreaBalanceChart({ rows, from, to, height = 590, fillHeight = false, onPin, pinned = false }: {
+export default function ControlAreaBalanceChart({ rows, from, to, height = 590, fillHeight = false, onPin, pinned = false, timeZone = "UTC" }: {
   rows: ControlAreaBalanceRow[]; from: string; to: string; height?: number; fillHeight?: boolean; onPin?: () => void; pinned?: boolean;
+  timeZone?: DashboardTimeZone;
 }) {
   const container = useRef<HTMLDivElement>(null);
   const [error, setError] = useState(false);
@@ -31,10 +34,11 @@ export default function ControlAreaBalanceChart({ rows, from, to, height = 590, 
   const plotTimes = useMemo(() => rows.map(row => row.time.replace(/Z$/, "")), [rows]);
   const yRanges = useMemo(() => balanceAxisRanges(rows), [rows]);
   const period = `${from}-${to}`;
-  const xRange = useMemo(() => [
-    new Date(Date.parse(`${from}T00:00:00Z`) - HALF_INTERVAL_MS).toISOString().replace(/Z$/, ""),
-    new Date(Date.parse(`${to}T00:00:00Z`) + 86400000 - HALF_INTERVAL_MS).toISOString().replace(/Z$/, ""),
-  ], [from, to]);
+  const xRange = useMemo<[string, string]>(() => {
+    const { start, end } = calendarBounds(from, to, timeZone);
+    return [plotTime(start - HALF_INTERVAL_MS), plotTime(end - HALF_INTERVAL_MS)];
+  }, [from, to, timeZone]);
+  const localTimes = useMemo(() => localHoverTimes(plotTimes, timeZone), [plotTimes, timeZone]);
 
   useEffect(() => {
     let interval: ReturnType<typeof setInterval> | undefined;
@@ -52,23 +56,25 @@ export default function ControlAreaBalanceChart({ rows, from, to, height = 590, 
     let disposed = false;
     let observer: ResizeObserver | undefined;
     let syncVerticalAxes: RelayoutListener | undefined;
+    let stopTimeAxis: (() => void) | undefined;
     let frame = 0;
     async function draw() {
       try {
         const { default: Plotly } = await import("plotly.js/dist/plotly-basic.min.js");
         if (disposed || !element) return;
         const verticalRevision = `${period}:${yRanges.imbalance}:${yRanges.aep}`;
+        const hoverPrefix = localTimes ? "%{customdata}<br>" : "";
         await Plotly.react(element, [
-          { type: "bar", name: "Imbalance", x: plotTimes, y: rows.map(row => row.imbalance),
+          { type: "bar", name: "Imbalance", x: plotTimes, customdata: localTimes, y: rows.map(row => row.imbalance),
             width: QUARTER_HOUR_MS, marker: { color: "#94a3b8" }, opacity: 0.82,
-            hovertemplate: "Imbalance: %{y:.2f} MW<extra></extra>" },
-          { type: "scatter", mode: "lines", name: "AEP", x: plotTimes, y: rows.map(row => row.aep),
+            hovertemplate: `${hoverPrefix}Imbalance: %{y:.2f} MW<extra></extra>` },
+          { type: "scatter", mode: "lines", name: "AEP", x: plotTimes, customdata: localTimes, y: rows.map(row => row.aep),
             yaxis: "y2", line: { color: "#2563eb", width: 2.8 }, connectgaps: false,
-            hovertemplate: "AEP: %{y:.2f} EUR/MWh<extra></extra>" },
+            hovertemplate: `${hoverPrefix}AEP: %{y:.2f} EUR/MWh<extra></extra>` },
         ], {
           autosize: true, height: fillHeight ? Math.max(1, element.clientHeight) : height, paper_bgcolor: "#ffffff", plot_bgcolor: "#ffffff", bargap: 0.06,
           margin: { l: 72, r: 72, t: 48, b: 72 }, font: { family: "Arial, sans-serif", size: 12, color: "#334155" },
-          xaxis: { title: { text: "Datetime UTC" }, type: "date", range: xRange, tickformat: "%d %b<br>%H:%M",
+          xaxis: { ...plotTimeAxis(timeZone, xRange),
             hoverformat: "%d.%m.%Y, %H:%M UTC", gridcolor: "#e5e7eb", rangeslider: { visible: false },
             showspikes: true, spikemode: "across", spikesnap: "cursor", spikedash: "dot", spikecolor: "#475569", spikethickness: 1 },
           yaxis: { title: { text: "Imbalance [MW]" }, range: [...yRanges.imbalance], uirevision: verticalRevision,
@@ -78,13 +84,14 @@ export default function ControlAreaBalanceChart({ rows, from, to, height = 590, 
           shapes: [{ type: "line", xref: "x", yref: "paper", x0: nowMinute, x1: nowMinute, y0: 0, y1: 1,
             line: { color: "#000000", width: 1.5 } }],
           annotations: [{ x: nowMinute, xref: "x", y: 1, yref: "paper", xanchor: "center", yanchor: "bottom", showarrow: false,
-            text: `Now · ${nowMinute.slice(11, 16)} UTC`, bgcolor: "#0f172a", bordercolor: "#0f172a", borderpad: 4,
+            text: `Now · ${zonedTimestamp(Date.parse(`${nowMinute}Z`), timeZone).slice(13)}`, bgcolor: "#0f172a", bordercolor: "#0f172a", borderpad: 4,
             font: { color: "#ffffff", size: 10 } }],
           hovermode: "x unified", hoverdistance: -1, spikedistance: -1, hoverlabel: { align: "left" },
           showlegend: true, legend: { orientation: "h", x: 0, y: 1.08 },
-          uirevision: period,
+          uirevision: `${period}:${timeZone}`,
         }, { responsive: true, displaylogo: false, scrollZoom: true, toImageButtonOptions: { filename: `ch-imbalance-aep-${period}`, scale: 2 } });
         if (disposed) return;
+        stopTimeAxis = watchPlotTimeAxis(element, timeZone, Plotly.relayout);
         const originalRanges = { yaxis: yRanges.imbalance, yaxis2: yRanges.aep };
         let syncing = false;
         syncVerticalAxes = update => {
@@ -127,9 +134,10 @@ export default function ControlAreaBalanceChart({ rows, from, to, height = 590, 
     void draw();
     return () => {
       disposed = true; observer?.disconnect(); cancelAnimationFrame(frame);
+      stopTimeAxis?.();
       if (syncVerticalAxes) element.removeListener("plotly_relayout", syncVerticalAxes);
     };
-  }, [rows, period, plotTimes, xRange, yRanges, height, fillHeight, nowMinute]);
+  }, [rows, period, plotTimes, xRange, yRanges, height, fillHeight, nowMinute, timeZone, localTimes]);
 
   if (error) return <div role="alert" className="rounded-xl border border-amber-300/20 p-8 text-amber-100">The imbalance chart could not be rendered.</div>;
   return <PinnablePlotCard tone="light" onPin={onPin} pinned={pinned} className={fillHeight ? "flex h-full min-h-0 flex-col" : ""}>

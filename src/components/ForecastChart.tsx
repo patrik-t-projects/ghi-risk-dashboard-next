@@ -4,6 +4,8 @@ import { useEffect, useRef, useState } from "react";
 import type { ForecastData, ForecastSegments, StationForecast } from "@/lib/forecastCsv";
 import { memberLegendIdentity, observationHoverPoints, runtimeLegendIdentity, seriesPoints, sharedGhiRange } from "@/lib/forecastHistory";
 import { interpolateForecastSegments, type GhiForecastResolution } from "@/lib/ghiResolution";
+import { calendarBounds, plotTime, zonedTimestamp, type DashboardTimeZone } from "@/lib/dashboardTime";
+import { localHoverTimes, plotTimeAxis, watchPlotTimeAxis } from "@/lib/plotTimeAxis";
 import PinnablePlotCard from "./PinnablePlotCard";
 
 function currentUtcMinute(): string {
@@ -13,9 +15,10 @@ function currentUtcMinute(): string {
 }
 
 export default function ForecastChart({ data, station, model, period = "", height = 520, fillHeight = false, onPin, pinned = false,
-  resolution = "hourly" }: {
+  resolution = "hourly", timeZone = "UTC" }: {
   data: Pick<ForecastData, "series"> & { segments?: ForecastSegments }; station: StationForecast; model: "icon_ch1" | "icon_ch2"; period?: string;
   height?: number; fillHeight?: boolean; onPin?: () => void; pinned?: boolean; resolution?: GhiForecastResolution;
+  timeZone?: DashboardTimeZone;
 }) {
   const container = useRef<HTMLDivElement>(null);
   const [error, setError] = useState(false);
@@ -59,6 +62,7 @@ export default function ForecastChart({ data, station, model, period = "", heigh
     if (!element) return;
     let disposed = false;
     let observer: ResizeObserver | undefined;
+    let stopTimeAxis: (() => void) | undefined;
     let frame = 0;
     async function draw() {
       try {
@@ -74,6 +78,8 @@ export default function ForecastChart({ data, station, model, period = "", heigh
         const latestRunGroup = modelRunGroups.at(-1)?.key;
         const shownMemberLegends = new Set<string>();
         const traces: Record<string, unknown>[] = [];
+        const hoverCache = new Map<string, string>();
+        const localHoverPrefix = timeZone === "Europe/Zurich" ? "%{customdata}<br>" : "";
         const sourceSegments = data.segments ?? [{ series: data.series, rows: station.rows }];
         const segments = interpolateForecastSegments(sourceSegments, resolution);
         const yRange = sharedGhiRange(segments);
@@ -88,39 +94,42 @@ export default function ForecastChart({ data, station, model, period = "", heigh
           if (!control) shownMemberLegends.add(memberIdentity.key);
           const date = `${series.run.slice(0, 4)}-${series.run.slice(4, 6)}-${series.run.slice(6, 8)}`;
           const run = `${date} ${series.run.slice(9, 11)}:${series.run.slice(11, 13)} UTC`;
+          const points = seriesPoints(segments, series.key);
           traces.push({
             type: "scatter", mode: "lines", name: control ? "Control" : memberIdentity.label,
-            ...seriesPoints(segments, series.key),
+            ...points, customdata: localHoverTimes(points.x, timeZone, hoverCache),
             connectgaps: false,
             legendgroup: groupHistoricalRuns ? (control ? `control:${runIdentity.key}` : memberIdentity.key) : series.run,
             ...(groupHistoricalRuns ? {} : { legendgrouptitle: { text: runIdentity.label } }),
             showlegend: !control && (!groupHistoricalRuns || firstMemberLegend),
             visible: control ? runVisible : runVisible && members ? true : "legendonly",
             line: { color: latest ? "#2563eb" : "#9ca3af", width: control ? 3.2 : 1.4 }, opacity: control ? 1 : 0.5,
-            hovertemplate: `${control ? "Control" : series.member.replace("member_", "Member ")} · ${run}<br>%{y:.1f} W/m²<extra></extra>`,
+            hovertemplate: `${localHoverPrefix}${control ? "Control" : series.member.replace("member_", "Member ")} · ${run}<br>%{y:.1f} W/m²<extra></extra>`,
           });
         });
         const actual = observationHoverPoints(segments);
+        const actualTimes = localHoverTimes(actual.native.x, timeZone, hoverCache);
         traces.push({ type: "scatter", mode: "lines", name: "Actual GHI", legendgroup: "actual", showlegend: false, visible: showActual,
           ...actual.native,
+          hovertext: actualTimes ? actual.native.hovertext.map((text, index) => text ? `${actualTimes[index]}<br>${text}` : "") : actual.native.hovertext,
           line: { color: "#16a34a", width: 3.2 }, connectgaps: false,
         });
+        const bounds = periodFrom && periodTo ? calendarBounds(periodFrom, periodTo, timeZone) : null;
         await Plotly.react(element, traces, {
           autosize: true, height: fillHeight ? Math.max(1, element.clientHeight) : height, paper_bgcolor: "#ffffff", plot_bgcolor: "#ffffff",
           margin: { l: 62, r: 18, t: 42, b: 105 }, font: { family: "Arial, sans-serif", size: 11, color: "#334155" },
-          xaxis: { title: { text: "Datetime UTC" }, type: "date", tickformat: "%d %b<br>%H:%M", gridcolor: "#e5e7eb", nticks: 7,
-            unifiedhovertitle: { text: "%{x|%d %b<br>%H:%M}" },
-            ...(period ? { range: [ `${period.split(":")[0]}T00:00:00`, new Date(Date.parse(`${period.split(":")[1]}T00:00:00Z`) + 86400000).toISOString().replace(/Z$/, "") ] } : {}) },
+          xaxis: { ...plotTimeAxis(timeZone, bounds ? [plotTime(bounds.start), plotTime(bounds.end)] : undefined), gridcolor: "#e5e7eb", nticks: 7 },
           yaxis: { title: { text: "GHI [W/m²]" }, range: yRange, fixedrange: false, gridcolor: "#e5e7eb" },
           shapes: [{ type: "line", xref: "x", yref: "paper", x0: nowMinute, x1: nowMinute, y0: 0, y1: 1,
             line: { color: "#000000", width: 1.5 } }],
           annotations: [{ x: nowMinute, xref: "x", y: 1, yref: "paper", xanchor: "center", yanchor: "bottom", showarrow: false,
-            text: `Now · ${nowMinute.slice(11, 16)} UTC`, bgcolor: "#0f172a", bordercolor: "#0f172a", borderpad: 4,
+            text: `Now · ${zonedTimestamp(Date.parse(`${nowMinute}Z`), timeZone).slice(13)}`, bgcolor: "#0f172a", bordercolor: "#0f172a", borderpad: 4,
             font: { color: "#ffffff", size: 10 } }],
-          hovermode: "x unified", uirevision: `${station.id}-${model}-${period}`, showlegend: true,
+          hovermode: "x unified", uirevision: `${station.id}-${model}-${period}-${timeZone}`, showlegend: true,
           legend: { orientation: "h", y: -0.22, x: 0, maxheight: 58, groupclick: groupHistoricalRuns ? "togglegroup" : "toggleitem", font: { size: 9 } },
         }, { responsive: true, displaylogo: false, scrollZoom: false, toImageButtonOptions: { filename: `${station.id}-${model}-ghi`, scale: 2 } });
         if (disposed) return;
+        stopTimeAxis = watchPlotTimeAxis(element, timeZone, Plotly.relayout);
         observer = new ResizeObserver(() => {
           cancelAnimationFrame(frame);
           frame = requestAnimationFrame(() => {
@@ -136,8 +145,8 @@ export default function ForecastChart({ data, station, model, period = "", heigh
       } catch { if (!disposed) setError(true); }
     }
     void draw();
-    return () => { disposed = true; observer?.disconnect(); cancelAnimationFrame(frame); };
-  }, [data, station, model, hiddenRuns, members, showActual, attempt, period, groupHistoricalRuns, nowMinute, height, fillHeight, resolution]);
+    return () => { disposed = true; stopTimeAxis?.(); observer?.disconnect(); cancelAnimationFrame(frame); };
+  }, [data, station, model, hiddenRuns, members, showActual, attempt, period, periodFrom, periodTo, groupHistoricalRuns, nowMinute, height, fillHeight, resolution, timeZone]);
 
   return <PinnablePlotCard tone="light" onPin={onPin} pinned={pinned}
     className={fillHeight ? "flex h-full min-h-0 flex-col" : ""}

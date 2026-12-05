@@ -1,4 +1,4 @@
-import { isCalculatorDayInputs, type CalculatorDayInputs } from "./forecastCalculator";
+import { isCalculatorDayInputs, type CalculatorInputDays, type CalculatorUtcInputs } from "./forecastCalculator";
 
 const inputDefaults = {
   stationId: "CHZ",
@@ -19,7 +19,7 @@ export type CalculatorSession = {
   today: CalculatorSettings;
   history: CalculatorSettings;
   historyRange: { from: string; to: string } | null;
-  dailyInputs: Record<string, CalculatorDayInputs>;
+  dailyInputs: CalculatorInputDays;
 };
 
 const defaultSettings = (): CalculatorSettings => ({ ...inputDefaults, currentGhiEdits: {}, futureEdits: {} });
@@ -75,7 +75,7 @@ export function loadCalculatorSession(userId: string, sessionId: string): Calcul
       history: normalizeSettings(history),
       historyRange: isUtcDay(from) && isUtcDay(to) && from <= to ? { from, to } : null,
       dailyInputs: Object.fromEntries(Object.entries(record(dailyInputs))
-        .filter((entry): entry is [string, CalculatorDayInputs] => isUtcDay(entry[0]) && isCalculatorDayInputs(entry[1]))),
+        .filter((entry): entry is [string, CalculatorUtcInputs] => isUtcDay(entry[0]) && isCalculatorDayInputs(entry[1]))),
     };
   } catch {
     return emptyCalculatorSession();

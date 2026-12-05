@@ -6,12 +6,13 @@ import { combineStationDays } from "@/lib/forecastHistory";
 import type { StationForecastResponse, StationSummary } from "@/lib/forecastCsv";
 import { createGhiWidget, type DashboardWidget } from "@/lib/customDashboard";
 import type { GhiForecastResolution } from "@/lib/ghiResolution";
+import type { DashboardTimeZone } from "@/lib/dashboardTime";
 import ForecastChart from "./ForecastChart";
 import styles from "./SwitzerlandBeta.module.css";
 
 type Combined = ReturnType<typeof combineStationDays>;
 
-export default function StationPlots({ station, mode, from, to, refreshToken, onClose, onPin, isPinned, resolution }: {
+export default function StationPlots({ station, mode, from, to, refreshToken, onClose, onPin, isPinned, resolution, timeZone }: {
   station: StationSummary;
   mode: "today" | "history";
   from: string;
@@ -21,6 +22,7 @@ export default function StationPlots({ station, mode, from, to, refreshToken, on
   onPin?: (widget: DashboardWidget) => void;
   isPinned?: (widgetId: string) => boolean;
   resolution: GhiForecastResolution;
+  timeZone: DashboardTimeZone;
 }) {
   const [data, setData] = useState<Combined | null>(null);
   const [error, setError] = useState("");
@@ -55,7 +57,7 @@ export default function StationPlots({ station, mode, from, to, refreshToken, on
       if (interval) clearInterval(interval);
       document.removeEventListener("visibilitychange", load);
     };
-  }, [station.id, mode, from, to, refreshToken, attempt]);
+  }, [station.id, mode, from, to, refreshToken, attempt, timeZone]);
 
   return <section className="mt-7 pb-5" aria-label={`${station.name} forecast comparison`}>
     <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
@@ -67,7 +69,7 @@ export default function StationPlots({ station, mode, from, to, refreshToken, on
     {data && <div className={styles.chartGrid}>{(["icon_ch1", "icon_ch2"] as const).map(model => {
       const widget = createGhiWidget(station, model, mode, from, to);
       return <ForecastChart key={model} data={data} station={data.station} model={model} period={`${from}:${to}`}
-        onPin={onPin ? () => onPin(widget) : undefined} pinned={isPinned?.(widget.id)} resolution={resolution} />;
+        onPin={onPin ? () => onPin(widget) : undefined} pinned={isPinned?.(widget.id)} resolution={resolution} timeZone={timeZone} />;
     })}</div>}
   </section>;
 }

@@ -2,6 +2,7 @@ import { createClient } from "@supabase/supabase-js";
 import { createHash } from "node:crypto";
 import { parseForecastCsv, type ForecastData, type StationDetail } from "./forecastCsv";
 import { knownForecastStation } from "./forecastStationCatalog";
+import type { TimeBounds } from "./dashboardTime";
 
 export class ForecastSourceError extends Error {
   constructor(message: string, public status = 503, public code?: string) { super(message); }
@@ -75,7 +76,7 @@ async function listStationFiles(station: string, view: "today" | "history", from
 const snapshots = new Map<string, Promise<StationForecastSnapshot>>();
 
 async function loadSnapshot(station: string, file: StationForecastFile): Promise<StationForecastSnapshot> {
-  const key = `${file.path}:${file.version}`;
+  const key = `${file.path}:${file.period}:${file.version}`;
   const existing = snapshots.get(key);
   if (existing) {
     snapshots.delete(key);
@@ -97,7 +98,7 @@ async function loadSnapshot(station: string, file: StationForecastFile): Promise
     if (file.kind === "monthly") endDate.setUTCMonth(endDate.getUTCMonth() + 1);
     else endDate.setUTCDate(endDate.getUTCDate() + 1);
     if (Date.parse(data.start) < start || Date.parse(data.end) >= endDate.getTime()) {
-      throw new ForecastSourceError(`CSV timestamps do not match ${file.period}.`, 422);
+      throw new ForecastSourceError(`CSV timestamps do not match ${file.period}.`, 422, "period_mismatch");
     }
     return { file, data, text };
   })();
@@ -114,9 +115,41 @@ export async function loadStationForecast(station: string, view: "today" | "hist
   return Promise.all(files.map(file => loadSnapshot(station, file)));
 }
 
-export function stationDetail(snapshot: StationForecastSnapshot, from: string, to: string): StationDetail | null {
-  const start = Date.parse(`${from}T00:00:00Z`);
-  const end = Date.parse(`${to}T00:00:00Z`) + 86400000;
+const utcDay = (time: number) => new Date(time).toISOString().slice(0, 10);
+
+export async function loadStationForecastWindow(station: string, view: "today" | "history", bounds: TimeBounds, now: number) {
+  const firstUtcDay = utcDay(bounds.start);
+  const lastUtcDay = utcDay(bounds.end - 1);
+  const todayUtc = utcDay(now);
+  const yesterdayUtc = utcDay(Date.parse(`${todayUtc}T00:00:00Z`) - 86400000);
+  const archivesTo = lastUtcDay < todayUtc ? lastUtcDay : yesterdayUtc;
+  const optional = async (load: Promise<StationForecastSnapshot[]>) => {
+    try { return await load; }
+    catch (error) {
+      if (error instanceof ForecastSourceError && error.status === 404) return [];
+      throw error;
+    }
+  };
+  const archive = firstUtcDay <= archivesTo
+    ? optional(loadStationForecast(station, "history", firstUtcDay, archivesTo)) : Promise.resolve([]);
+  const live = view === "today" || lastUtcDay >= todayUtc
+    ? optional(loadStationForecast(station, "today", todayUtc, todayUtc)).catch(error => {
+      if (!(error instanceof ForecastSourceError) || error.code !== "period_mismatch") throw error;
+      // The stable object may still hold yesterday until the next Pi upload.
+      if (firstUtcDay > yesterdayUtc) return [];
+      return optional(loadStationForecast(station, "today", yesterdayUtc, yesterdayUtc)).catch(previousError => {
+        if (previousError instanceof ForecastSourceError && previousError.code === "period_mismatch") return [];
+        throw previousError;
+      });
+    }) : Promise.resolve([]);
+  const [archives, daily] = await Promise.all([archive, live]);
+  const dailyDay = daily[0]?.file.period;
+  if (dailyDay && archives.some(snapshot => snapshot.data.stations[0].rows.some(row => row.time.startsWith(dailyDay)))) return archives;
+  return [...archives, ...daily];
+}
+
+export function stationDetail(snapshot: StationForecastSnapshot, from: string, to: string, bounds?: TimeBounds): StationDetail | null {
+  const { start, end } = bounds ?? { start: Date.parse(`${from}T00:00:00Z`), end: Date.parse(`${to}T00:00:00Z`) + 86400000 };
   const source = snapshot.data.stations[0];
   const rangeRows = source.rows.filter(row => {
     const instant = Date.parse(row.time);

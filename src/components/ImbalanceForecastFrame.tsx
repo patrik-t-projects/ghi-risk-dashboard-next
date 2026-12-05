@@ -1,13 +1,16 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { supabase } from "@/lib/supabaseClient";
+import type { DashboardTimeZone } from "@/lib/dashboardTime";
+import { localizeImbalanceForecast } from "@/lib/imbalanceForecastTime";
 
-export default function ImbalanceForecastFrame({ height = 720 }: { height?: number }) {
+export default function ImbalanceForecastFrame({ height = 720, timeZone = "UTC" }: { height?: number; timeZone?: DashboardTimeZone }) {
   const [html, setHtml] = useState("");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [attempt, setAttempt] = useState(0);
+  const displayedHtml = useMemo(() => localizeImbalanceForecast(html, timeZone), [html, timeZone]);
   useEffect(() => {
     const controller = new AbortController();
     async function load() {
@@ -33,6 +36,6 @@ export default function ImbalanceForecastFrame({ height = 720 }: { height?: numb
   if (loading) return <p role="status" className="p-5 text-sm text-slate-400">Loading imbalance forecast…</p>;
   if (error) return <div role="alert" className="m-5 rounded-xl border border-amber-300/20 bg-amber-300/[0.04] p-4 text-sm text-amber-100">
     {error}<button type="button" className="ml-4 underline" onClick={() => setAttempt(value => value + 1)}>Retry</button></div>;
-  return <iframe title="Imbalance forecast dashboard" srcDoc={html} style={{ height }}
+  return <iframe title="Imbalance forecast dashboard" srcDoc={displayedHtml} style={{ height }}
     className="block min-h-[300px] w-full border-0 bg-white" allow="fullscreen" />;
 }

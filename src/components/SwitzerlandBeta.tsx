@@ -6,6 +6,8 @@ import type { ForecastCatalog } from "@/lib/forecastCsv";
 import type { DashboardWidget } from "@/lib/customDashboard";
 import type { GhiForecastResolution } from "@/lib/ghiResolution";
 import type { CalculatorSession } from "@/lib/ghiCalculatorSession";
+import { addCalendarDays, localDay, timeZoneLabel, zonedTimestamp, type DashboardTimeZone } from "@/lib/dashboardTime";
+import { mergeCalculatorDayInputs } from "@/lib/forecastCalculator";
 import ForecastDeltaCalculator from "./ForecastDeltaCalculator";
 import StationPlots from "./StationPlots";
 import styles from "./SwitzerlandBeta.module.css";
@@ -16,11 +18,12 @@ type Lakes = { features: { properties: { name: string }; geometry: Geometry }[] 
 const rings = (geometry: Geometry): Point[][] => geometry.type === "Polygon" ? geometry.coordinates : geometry.coordinates.flat();
 const project = ([longitude, latitude]: Point): Point => [longitude * Math.PI / 180, -Math.log(Math.tan(Math.PI / 4 + latitude * Math.PI / 360))];
 export default function SwitzerlandBeta({ mode, onModeChange, selected = [], onSelectedChange, onPin, isPinned, resolution,
-  calculatorSession, onCalculatorSessionChange }: { mode: "today" | "history";
+  calculatorSession, onCalculatorSessionChange, timeZone = "UTC", today = localDay(Date.now(), timeZone) }: { mode: "today" | "history";
   onModeChange: (mode: "today" | "history") => void; selected?: string[]; onSelectedChange?: (stations: string[]) => void;
   onPin?: (widget: DashboardWidget) => void; isPinned?: (widgetId: string) => boolean; resolution: GhiForecastResolution;
-  calculatorSession: CalculatorSession; onCalculatorSessionChange: (settings: CalculatorSession) => void }) {
-  const yesterday = () => new Date(Date.now() - 86400000).toISOString().slice(0, 10);
+  calculatorSession: CalculatorSession; onCalculatorSessionChange: (settings: CalculatorSession) => void;
+  timeZone?: DashboardTimeZone; today?: string }) {
+  const zoneLabel = timeZoneLabel(timeZone);
   const [catalog, setCatalog] = useState<ForecastCatalog | null>(null);
   const [cantons, setCantons] = useState<Cantons | null>(null);
   const [lakes, setLakes] = useState<Lakes | null>(null);
@@ -29,7 +32,7 @@ export default function SwitzerlandBeta({ mode, onModeChange, selected = [], onS
   const [catalogError, setCatalogError] = useState("");
   const [mapError, setMapError] = useState("");
   const [attempt, setAttempt] = useState(0);
-  const [defaultHistoryDay] = useState(yesterday);
+  const [defaultHistoryDay] = useState(() => addCalendarDays(today, -1));
   const range = calculatorSession.historyRange ?? { from: defaultHistoryDay, to: defaultHistoryDay };
   const [from, setFrom] = useState(range.from);
   const [to, setTo] = useState(range.to);
@@ -40,7 +43,6 @@ export default function SwitzerlandBeta({ mode, onModeChange, selected = [], onS
   const [exportError, setExportError] = useState("");
   const mapElement = useRef<SVGSVGElement>(null);
   const mapDrag = useRef<{ pointer: number; clientX: number; clientY: number; view: typeof mapView } | null>(null);
-  const today = catalog?.today ?? new Date().toISOString().slice(0, 10);
   const activeFrom = mode === "today" ? today : range.from;
   const activeTo = mode === "today" ? today : range.to;
   useEffect(() => {
@@ -51,14 +53,14 @@ export default function SwitzerlandBeta({ mode, onModeChange, selected = [], onS
         const result = await fetchForecast<ForecastCatalog>({ view: "catalog" }, controller.signal);
         if (!controller.signal.aborted) {
           setCatalog(result);
-          setChecked(new Date().toLocaleTimeString("en-GB", { timeZone: "UTC" })); setCatalogError("");
+          setChecked(zonedTimestamp(Date.now(), timeZone)); setCatalogError("");
         }
       } catch (e) { if (!controller.signal.aborted) setCatalogError(e instanceof Error ? e.message : "Could not check for uploads."); }
       finally { if (!controller.signal.aborted) setLoading(false); }
     }
     void check();
     return () => controller.abort();
-  }, [attempt]);
+  }, [attempt, timeZone]);
   useEffect(() => {
     const controller = new AbortController();
     Promise.all(["/maps/switzerland-cantons.geojson", "/maps/switzerland-lakes.geojson"].map(async path => {
@@ -145,15 +147,15 @@ export default function SwitzerlandBeta({ mode, onModeChange, selected = [], onS
       <div className="text-right text-xs text-slate-400"><p className="text-slate-200">{dateLabel(`${activeFrom}T00:00:00Z`)}{activeFrom !== activeTo ? ` – ${dateLabel(`${activeTo}T00:00:00Z`)}` : ""} {activeTo.slice(0, 4)}</p></div>
     </div>
     <div className="mb-5 rounded-xl border border-white/10 bg-white/[0.02] p-4">
-      <div className="flex flex-wrap items-center justify-between gap-3"><div className="flex gap-2" role="tablist" aria-label="Forecast period">{(["today", "history"] as const).map(view => <button key={view} type="button" role="tab" aria-selected={mode === view} onClick={() => onModeChange(view)} className={`rounded-lg px-4 py-2 text-sm ${mode === view ? "bg-cyan-400/15 text-cyan-200" : "text-slate-400 hover:bg-white/5"}`}>{view === "today" ? "Today" : "Historical"}</button>)}</div><div className="flex items-center gap-3 text-xs text-slate-400"><span>Auto-update: every minute{checked ? ` · Checked ${checked} UTC` : ""}</span><button type="button" className="rounded border border-white/15 px-3 py-2 hover:text-white" onClick={() => setAttempt(n => n + 1)}>Refresh</button></div></div>
+      <div className="flex flex-wrap items-center justify-between gap-3"><div className="flex gap-2" role="tablist" aria-label="Forecast period">{(["today", "history"] as const).map(view => <button key={view} type="button" role="tab" aria-selected={mode === view} onClick={() => onModeChange(view)} className={`rounded-lg px-4 py-2 text-sm ${mode === view ? "bg-cyan-400/15 text-cyan-200" : "text-slate-400 hover:bg-white/5"}`}>{view === "today" ? "Today" : "Historical"}</button>)}</div><div className="flex items-center gap-3 text-xs text-slate-400"><span>{zoneLabel} · Auto-update: every minute{checked ? ` · Checked ${checked}` : ""}</span><button type="button" className="rounded border border-white/15 px-3 py-2 hover:text-white" onClick={() => setAttempt(n => n + 1)}>Refresh</button></div></div>
       {mode === "history" && <form className="mt-4 flex flex-wrap items-end gap-3" onSubmit={event => {
         event.preventDefault();
         if (from > to) { setRangeError("The start date must be on or before the end date."); return; }
         setRangeError("");
         onCalculatorSessionChange({ ...calculatorSession, historyRange: { from, to } });
       }}>
-        <label className="text-xs text-slate-400">From (UTC day)<input type="date" required value={from} max={to || today} onChange={e => setFrom(e.target.value)} className="mt-1 block rounded border border-white/20 bg-[#0d1d2b] px-3 py-2 text-sm text-white [color-scheme:dark]" /></label>
-        <label className="text-xs text-slate-400">To (UTC day)<input type="date" required value={to} min={from} max={today} onChange={e => setTo(e.target.value)} className="mt-1 block rounded border border-white/20 bg-[#0d1d2b] px-3 py-2 text-sm text-white [color-scheme:dark]" /></label>
+        <label className="text-xs text-slate-400">From ({timeZone === "UTC" ? "UTC" : "Zurich"} day)<input type="date" required value={from} max={to || today} onChange={e => setFrom(e.target.value)} className="mt-1 block rounded border border-white/20 bg-[#0d1d2b] px-3 py-2 text-sm text-white [color-scheme:dark]" /></label>
+        <label className="text-xs text-slate-400">To ({timeZone === "UTC" ? "UTC" : "Zurich"} day)<input type="date" required value={to} min={from} max={today} onChange={e => setTo(e.target.value)} className="mt-1 block rounded border border-white/20 bg-[#0d1d2b] px-3 py-2 text-sm text-white [color-scheme:dark]" /></label>
         <button type="submit" className="rounded-lg bg-cyan-400 px-4 py-2 text-sm font-semibold text-slate-950">Show range</button>
       </form>}
     </div>
@@ -188,16 +190,16 @@ export default function SwitzerlandBeta({ mode, onModeChange, selected = [], onS
     </section>
     <div className="mt-4 flex flex-wrap items-center gap-3 text-sm"><label htmlFor="station-picker" className="text-slate-400">Select a station</label><select id="station-picker" value="" onChange={e => { if (e.target.value) choose(e.target.value); }} className="rounded-lg border border-white/15 bg-[#0d1d2b] px-3 py-2 text-slate-200"><option value="">Choose station…</option>{catalog?.stations.map(s => <option key={s.id} value={s.id}>{s.id}{selected.includes(s.id) ? " — selected (hide)" : ""}</option>)}</select><span className="text-xs text-slate-500">{selected.length} selected · Hover for station labels</span><label htmlFor="forecast-export" className="ml-auto text-slate-400">Download</label><select id="forecast-export" value="" disabled={!selected.length || Boolean(exporting)} onChange={event => { const format = event.target.value as "png" | "pdf" | "csv"; if (format) void exportSelection(format); }} className="rounded-lg border border-white/15 bg-[#0d1d2b] px-3 py-2 text-slate-200 disabled:cursor-not-allowed disabled:opacity-50"><option value="">{exporting ? `Creating ${exporting.toUpperCase()}…` : "Choose format…"}</option><option value="png">PNG — selected plots</option><option value="pdf">PDF — selected plots</option><option value="csv">CSV — selected stations ({resolution === "15min" ? "15 min" : "hourly"})</option></select></div>
     {exportError && <div role="alert" className="mt-3 text-sm text-amber-200">{exportError}</div>}
-    {selectedStations.map(station => <StationPlots key={station.id} station={station} mode={mode} from={activeFrom} to={activeTo} refreshToken={attempt} onClose={() => choose(station.id)} onPin={onPin} isPinned={isPinned} resolution={resolution} />)}
+    {selectedStations.map(station => <StationPlots key={station.id} station={station} mode={mode} from={activeFrom} to={activeTo} refreshToken={attempt} onClose={() => choose(station.id)} onPin={onPin} isPinned={isPinned} resolution={resolution} timeZone={timeZone} />)}
     {selectedStations.length === 0 && <div className="mt-5 rounded-xl border border-dashed border-white/10 p-7 text-center text-sm text-slate-400">Click a red station marker to open its plots. Click again to hide them.</div>}
     </>}
     {workspace === "calculator" && catalog && <ForecastDeltaCalculator stations={catalog.stations} mode={mode} from={activeFrom} to={activeTo}
       refreshToken={attempt} settings={calculatorSession[mode]}
       onSettingsChange={settings => onCalculatorSessionChange({ ...calculatorSession, [mode]: settings })}
-      dailyInputs={calculatorSession.dailyInputs}
-      onSaveDay={(day, inputs) => onCalculatorSessionChange({
+      dailyInputs={calculatorSession.dailyInputs} timeZone={timeZone}
+      onSaveDay={(times, inputs) => onCalculatorSessionChange({
         ...calculatorSession,
-        dailyInputs: { ...calculatorSession.dailyInputs, [day]: inputs },
+        dailyInputs: mergeCalculatorDayInputs(calculatorSession.dailyInputs, times, inputs),
       })} />}
   </div>;
 }

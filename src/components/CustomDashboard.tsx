@@ -6,6 +6,7 @@ import { addDashboardBox, assignDashboardWidget, canPlaceDashboardBox, DASHBOARD
   updateDashboardBoxLayout, type CustomDashboardState, type DashboardBox } from "@/lib/customDashboard";
 import type { GhiForecastResolution } from "@/lib/ghiResolution";
 import DashboardWidgetView from "./DashboardWidgets";
+import type { DashboardTimeZone } from "@/lib/dashboardTime";
 
 type ResizeEdge = "n" | "s" | "e" | "w" | "ne" | "nw" | "se" | "sw";
 type Interaction = {
@@ -30,8 +31,9 @@ const resizeHandles: { edge: ResizeEdge; className: string; markerClass: string;
   { edge: "sw", className: "bottom-0 left-0 h-4 w-4", markerClass: "bottom-0 left-0 h-3 w-3", cursor: "nesw-resize" },
 ];
 
-export default function CustomDashboard({ state, onSave, ghiResolution }: {
+export default function CustomDashboard({ state, onSave, ghiResolution, timeZone, today }: {
   state: CustomDashboardState; onSave: (state: CustomDashboardState) => void; ghiResolution: GhiForecastResolution;
+  timeZone: DashboardTimeZone; today: string;
 }) {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(state);
@@ -151,7 +153,7 @@ export default function CustomDashboard({ state, onSave, ghiResolution }: {
                 style={{ cursor: handle.cursor }} className={`absolute ${handle.className}`}>
                 <span className={`pointer-events-none absolute rounded-sm border border-cyan-200/70 bg-[#0b1824] ${handle.markerClass}`} />
               </span>)}
-            </div> : widget ? <DashboardWidgetView widget={widget} height={box.height - 2} ghiResolution={ghiResolution} />
+            </div> : widget ? <DashboardWidgetView widget={widget} height={box.height - 2} ghiResolution={ghiResolution} timeZone={timeZone} today={today} />
               : <div className="grid h-full place-items-center p-6 text-center text-sm text-slate-500">Empty dashboard box<br />Use Edit Dashboard to assign a pinned plot.</div>}
           </section>;
         })}

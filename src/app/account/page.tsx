@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { supabase } from "@/lib/supabaseClient";
 import { clearCalculatorSession } from "@/lib/ghiCalculatorSession";
 import { normalizeGhiForecastResolution, type GhiForecastResolution } from "@/lib/ghiResolution";
+import { normalizeDashboardTimeZone, type DashboardTimeZone } from "@/lib/dashboardTime";
 
 export default function AccountPage() {
   const router = useRouter();
@@ -15,6 +16,7 @@ export default function AccountPage() {
   const [email, setEmail] = useState("");
   const [currentEmail, setCurrentEmail] = useState("");
   const [ghiResolution, setGhiResolution] = useState<GhiForecastResolution>("hourly");
+  const [timeZone, setTimeZone] = useState<DashboardTimeZone>("UTC");
   const [message, setMessage] = useState("");
   const [ready, setReady] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -31,6 +33,7 @@ export default function AccountPage() {
         setCurrentEmail(data.user.email ?? "");
         setUsername(profile?.username ?? "");
         setGhiResolution(normalizeGhiForecastResolution(data.user.user_metadata?.ghi_forecast_resolution));
+        setTimeZone(normalizeDashboardTimeZone(data.user.user_metadata?.dashboard_time_zone));
         setHasUsername(Boolean(profile));
         setReady(true);
       } catch (error) { setMessage(error instanceof Error ? error.message : "Unable to load your account."); }
@@ -50,11 +53,13 @@ export default function AccountPage() {
       if (error) throw new Error(error.code === "23505" ? "That username is already taken. Choose another." : "Could not save your username. Please try again.");
       setUsername(normalized);
       setHasUsername(true);
-      const { error: preferenceError } = await supabase.auth.updateUser({ data: { ghi_forecast_resolution: ghiResolution } });
-      if (preferenceError) throw new Error("Username saved. GHI forecast resolution was not saved: " + preferenceError.message);
+      const { error: preferenceError } = await supabase.auth.updateUser({
+        data: { ghi_forecast_resolution: ghiResolution, dashboard_time_zone: timeZone },
+      });
+      if (preferenceError) throw new Error("Username saved. Could not save dashboard preferences. " + preferenceError.message);
       if (email.trim() !== currentEmail) {
         const { error: emailError } = await supabase.auth.updateUser({ email: email.trim() });
-        if (emailError) throw new Error("Username and GHI forecast resolution saved. Email was not changed: " + emailError.message);
+        if (emailError) throw new Error("Username and dashboard preferences saved. " + emailError.message);
         setMessage("Account settings saved. Check your email for confirmation links to complete the email change. Your current email remains active until confirmed.");
       } else { setMessage("Account saved."); }
     } catch (error) { setMessage(error instanceof Error ? error.message : "Unable to save your account."); }
@@ -86,6 +91,13 @@ export default function AccountPage() {
               <option value="15min">15 minutes — linear interpolation</option>
             </select>
             <p className="-mt-3 mb-5 text-sm text-slate-400">Applies to GHI map plots, pinned GHI plots and GHI CSV downloads.</p>
+            <label htmlFor="dashboard-time-zone">Dashboard time zone</label>
+            <select id="dashboard-time-zone" value={timeZone} className={inputClass}
+              onChange={event => setTimeZone(normalizeDashboardTimeZone(event.target.value))}>
+              <option value="UTC">UTC</option>
+              <option value="Europe/Zurich">Zurich local time (CET/CEST)</option>
+            </select>
+            <p className="-mt-3 mb-5 text-sm text-slate-400">Sets the midnight-to-midnight day used across the dashboard. Model runs are labelled in UTC.</p>
             <button type="submit" className="w-full rounded-lg bg-cyan-500 px-4 py-3 font-semibold text-slate-950 disabled:opacity-50" disabled={!ready || saving}>{saving ? "Saving…" : "Save account"}</button>
           </fieldset>
         </form>

@@ -7,6 +7,7 @@ import { createRequire } from 'node:module';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import ts from 'typescript';
+import { dashboardTime } from './helpers/dashboard-time.mjs';
 
 const nodeRequire = createRequire(import.meta.url);
 function compile(file, require = () => { throw Error('Unexpected dependency'); }, extras = {}) {
@@ -23,6 +24,7 @@ const customDashboard = compile('src/lib/customDashboard.ts');
 const exporter = compile('src/lib/controlAreaBalanceExport.ts', name => {
   if (name === './forecastExport') return { saveDownload: () => {} };
   if (name === './controlAreaBalanceCsv') return {};
+  if (name === './dashboardTime') return dashboardTime;
   throw Error(name);
 }, { Blob });
 const csv = 'Date Time [UTC];Extra;Total System Imbalance;AE-Preis\n' +
@@ -85,6 +87,7 @@ for (const mode of ['today', 'history']) test(`${mode} imbalance controls render
     if (name === '@/lib/controlAreaBalanceClient') return {};
     if (name === '@/lib/controlAreaBalanceExport') return {};
     if (name === '@/lib/customDashboard') return customDashboard;
+    if (name === '@/lib/dashboardTime') return dashboardTime;
     if (name === './ControlAreaBalanceChart') return { default: () => null };
     if (name === './ImbalanceForecastFrame') return { default: () => null };
     if (name === './PinPlotButton') return { default: () => null };
@@ -122,6 +125,7 @@ test('user-specific access removes the imbalance forecast section from rendering
     if (name === '@/lib/controlAreaBalanceClient') return {};
     if (name === '@/lib/controlAreaBalanceExport') return {};
     if (name === '@/lib/customDashboard') return customDashboard;
+    if (name === '@/lib/dashboardTime') return dashboardTime;
     if (name === './ControlAreaBalanceChart') return { default: () => null };
     if (name === './ImbalanceForecastFrame') return { default: () => null };
     if (name === './PinnablePlotCard') return { default: ({ header, children }) => React.createElement(React.Fragment, null, header, children) };
@@ -152,12 +156,12 @@ test('chart defines units, moving unified hover and a vertical cursor line', () 
   assert.match(source, /spikemode: "across"/);
   assert.match(source, /spikesnap: "cursor"/);
   assert.doesNotMatch(source, /absolute left-4 top-4/);
-  assert.match(source, /range: xRange/);
+  assert.match(source, /plotTimeAxis\(timeZone, xRange\)/);
   assert.match(source, /width: QUARTER_HOUR_MS/);
   assert.match(source, /HALF_INTERVAL_MS/);
   assert.match(source, /row\.time\.replace\(\/Z\$\/, ""\)/);
   assert.match(source, /x0: nowMinute, x1: nowMinute/);
-  assert.match(source, /Now · \$\{nowMinute\.slice\(11, 16\)\} UTC/);
+  assert.match(source, /Now · \$\{zonedTimestamp/);
   assert.match(source, /setInterval\(update, 60000\)/);
   assert.match(source, /data-control-area-balance-chart/);
   const component = fs.readFileSync('src/components/ControlAreaBalance.tsx', 'utf8');

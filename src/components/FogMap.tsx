@@ -5,6 +5,7 @@ import { fetchFogForecast, type FogCatalogResponse, type FogRuntimeResponse } fr
 import { fogRecordsAtTime, type FogDisplayRecord } from "@/lib/fogCsv";
 import { distanceToGridEdgeKm, fogGridComponents, fogGridKey, gridDistanceKm, uniqueFogGridPoints } from "@/lib/fogGrid";
 import type { FogRuntimeSlot } from "@/lib/fogSource";
+import { localDay, timeZoneLabel, zonedTimestamp, type DashboardTimeZone } from "@/lib/dashboardTime";
 import type { GhiForecastResolution } from "@/lib/ghiResolution";
 import styles from "./SwitzerlandBeta.module.css";
 
@@ -30,7 +31,6 @@ const INITIAL_VIEW: MapView = { x: 0, y: 0, width: 1000, height: 550 };
 const rings = (geometry: Geometry): Point[][] => geometry.type === "Polygon" ? geometry.coordinates : geometry.coordinates.flat();
 const project = ([longitude, latitude]: Point): Point => [longitude * Math.PI / 180, -Math.log(Math.tan(Math.PI / 4 + latitude * Math.PI / 360))];
 const formatRuntime = (runtime: string) => `${runtime.slice(8, 10)}.${runtime.slice(5, 7)}. ${Number(runtime.slice(11, 13))} UTC`;
-const formatTime = (time: string) => `${time.slice(8, 10)}.${time.slice(5, 7)}.${time.slice(0, 4)} · ${time.slice(11, 16)} UTC`;
 const SLOT_LABELS: Record<FogRuntimeSlot, string> = { "day-ahead": "Day-Ahead 0 UTC", "intraday-00": "Intraday 0 UTC" };
 
 function probabilityAt(records: FogDisplayRecord[], longitude: number, latitude: number): number {
@@ -51,7 +51,9 @@ function fogColor(value: number): [number, number, number] {
   return colors[lower].map((component, index) => Math.round(component + (colors[upper][index] - component) * fraction)) as [number, number, number];
 }
 
-export default function FogMap({ resolution }: { resolution: GhiForecastResolution }) {
+export default function FogMap({ resolution, timeZone = "UTC", today = localDay(Date.now(), timeZone) }: {
+  resolution: GhiForecastResolution; timeZone?: DashboardTimeZone; today?: string;
+}) {
   const [cantons, setCantons] = useState<Cantons | null>(null);
   const [lakes, setLakes] = useState<Lakes | null>(null);
   const [postcodes, setPostcodes] = useState<Postcodes | null>(null);
@@ -60,6 +62,9 @@ export default function FogMap({ resolution }: { resolution: GhiForecastResoluti
   const [forecast, setForecast] = useState<FogRuntimeResponse | null>(null);
   const [level, setLevel] = useState(80);
   const [selectedTime, setSelectedTime] = useState("");
+  const [selectedDay, setSelectedDay] = useState("");
+  const zoneLabel = timeZoneLabel(timeZone);
+  const formatTime = (time: string) => zonedTimestamp(Date.parse(time), timeZone);
   const [fogLayers, setFogLayers] = useState<FogLayer[]>([]);
   const [postcodeVersion, setPostcodeVersion] = useState(0);
   const [hover, setHover] = useState<Hover | null>(null);
@@ -117,7 +122,7 @@ export default function FogMap({ resolution }: { resolution: GhiForecastResoluti
       lakePaths: lakes.features.map(feature => ({ name: feature.properties.name, path: linePath(rings(feature.geometry), true) })), postcodePath: linePath(postcodes.geometry.coordinates) };
   }, [cantons, lakes, postcodes]);
 
-  const times = useMemo(() => {
+  const forecastTimes = useMemo(() => {
     if (!forecast?.records.length) return [];
     const source = [...new Set(forecast.records.map(record => record.time))].sort();
     if (resolution === "hourly") return source;
@@ -125,6 +130,9 @@ export default function FogMap({ resolution }: { resolution: GhiForecastResoluti
     for (let instant = first; instant <= last; instant += 15 * 60000) result.push(new Date(instant).toISOString().replace(".000Z", "Z"));
     return result;
   }, [forecast, resolution]);
+  const days = useMemo(() => Array.from(new Set(forecastTimes.map(time => localDay(Date.parse(time), timeZone)))), [forecastTimes, timeZone]);
+  const activeDay = days.includes(selectedDay) ? selectedDay : days.includes(today) ? today : days.find(day => day > today) ?? days.at(-1) ?? "";
+  const times = useMemo(() => forecastTimes.filter(time => localDay(Date.parse(time), timeZone) === activeDay), [forecastTimes, timeZone, activeDay]);
 
   useEffect(() => {
     if (!times.length) { setSelectedTime(""); return; }
@@ -257,7 +265,7 @@ export default function FogMap({ resolution }: { resolution: GhiForecastResoluti
 
   return <div className="h-[calc(100dvh-4rem)] overflow-y-auto p-4 sm:p-6">
     <div className="mb-5 flex flex-wrap items-end justify-between gap-4">
-      <div><p className="text-[10px] font-semibold uppercase tracking-[0.22em] text-cyan-400">Fog map · Beta</p><h2 className="mt-2 text-2xl font-semibold">ICON-CH2 fog probability</h2><p className="mt-2 text-sm text-slate-400">Grid-aware local field from 11 configured locations · UTC</p></div>
+      <div><p className="text-[10px] font-semibold uppercase tracking-[0.22em] text-cyan-400">Fog map · Beta</p><h2 className="mt-2 text-2xl font-semibold">ICON-CH2 fog probability</h2><p className="mt-2 text-sm text-slate-400">Grid-aware local field from 11 configured locations · {zoneLabel}</p></div>
       <label className="text-xs text-slate-400">Forecast runtime
         <select value={runtime} onChange={event => setRuntime(event.target.value)} className="mt-1 block min-w-64 rounded-lg border border-white/10 bg-[#0d1d2b] px-3 py-2 text-sm text-slate-100">
           {catalog?.runtimes.map(option => <option key={option.slot} value={option.runtime} disabled={!option.available}>{SLOT_LABELS[option.slot]} ({formatRuntime(option.runtime)}){option.available ? "" : " — unavailable"}</option>)}
@@ -313,11 +321,18 @@ export default function FogMap({ resolution }: { resolution: GhiForecastResoluti
         <div className="mb-1 h-2.5 w-32 rounded" style={{ background: "linear-gradient(90deg,#0f2649,#1470b0,#26c6c1,#f2d044,#e03f5b)" }} /><div className="flex justify-between"><span>0%</span><span>Fog probability</span><span>100%</span></div>
       </div>
       <div className="border-t border-white/5 px-5 py-4">
+        {days.length > 0 && <label className="mb-3 flex flex-wrap items-center gap-2 text-sm text-slate-300">
+          Valid date ({zoneLabel})
+          <select value={activeDay} onChange={event => setSelectedDay(event.target.value)}
+            className="rounded-lg border border-white/10 bg-[#0d1d2b] px-2 py-1 text-slate-100">
+            {days.map(day => <option key={day} value={day}>{day}</option>)}
+          </select>
+        </label>}
         <div className="mb-2 flex items-center justify-between gap-4 text-xs"><span className="font-medium text-slate-200">{selectedTime ? formatTime(selectedTime) : "Time unavailable"}</span><span className="text-slate-500">{resolution === "15min" ? "15-minute interpolation" : "Hourly"}</span></div>
         <div className="relative pt-9">
           {selectedTime && <output aria-live="polite" aria-label="Selected forecast time" className="absolute top-0 whitespace-nowrap rounded-md border border-cyan-300/20 bg-cyan-400/12 px-2 py-1 text-sm font-medium text-cyan-100"
             style={{ left: `${timeSliderPosition}%`, transform: timeSliderTransform }}>{formatTime(selectedTime)}</output>}
-          <input aria-label="Forecast valid time UTC" type="range" min="0" max={Math.max(0, times.length - 1)} value={selectedIndex} disabled={!times.length}
+          <input aria-label={`Forecast valid time ${zoneLabel}`} type="range" min="0" max={Math.max(0, times.length - 1)} value={selectedIndex} disabled={!times.length}
             onChange={event => setSelectedTime(times[Number(event.target.value)] ?? "")} className="w-full accent-cyan-400" />
         </div>
         <div className="mt-1 flex justify-between text-[9px] text-slate-500"><span>{times[0] ? formatTime(times[0]) : ""}</span><span>{times.at(-1) ? formatTime(times.at(-1)!) : ""}</span></div>

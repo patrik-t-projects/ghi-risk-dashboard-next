@@ -9,6 +9,7 @@ import { supabase } from "@/lib/supabaseClient";
 import { defaultCustomDashboard, normalizeCustomDashboard, pinDashboardWidget,
   type CustomDashboardState, type DashboardWidget } from "@/lib/customDashboard";
 import { normalizeGhiForecastResolution, type GhiForecastResolution } from "@/lib/ghiResolution";
+import { localDay, normalizeDashboardTimeZone, type DashboardTimeZone } from "@/lib/dashboardTime";
 import { clearCalculatorSession, emptyCalculatorSession, loadCalculatorSession, saveCalculatorSession,
   type CalculatorSession } from "@/lib/ghiCalculatorSession";
 
@@ -77,6 +78,16 @@ export default function DashboardPage() {
   const [calculatorSession, setCalculatorSession] = useState(emptyCalculatorSession);
   const [calculatorSessionId, setCalculatorSessionId] = useState("");
   const [ghiResolution, setGhiResolution] = useState<GhiForecastResolution>("hourly");
+  const [timeZone, setTimeZone] = useState<DashboardTimeZone>("UTC");
+  const [now, setNow] = useState(Date.now);
+  const today = localDay(now, timeZone);
+
+  useEffect(() => {
+    const update = () => setNow(Date.now());
+    const interval = setInterval(update, 15000);
+    document.addEventListener("visibilitychange", update);
+    return () => { clearInterval(interval); document.removeEventListener("visibilitychange", update); };
+  }, []);
 
   useEffect(() => {
     async function loadUser() {
@@ -96,6 +107,7 @@ export default function DashboardPage() {
         return;
       }
       setGhiResolution(normalizeGhiForecastResolution(data.user.user_metadata?.ghi_forecast_resolution));
+      setTimeZone(normalizeDashboardTimeZone(data.user.user_metadata?.dashboard_time_zone));
       try {
         const remote = data.user.user_metadata?.dashboard_layout;
         const stored = localStorage.getItem(`energy-dashboard-layout:${data.user.id}`);
@@ -365,14 +377,14 @@ export default function DashboardPage() {
         </header>
 
         <div className="min-h-0 flex-1">
-          {activeView === "dashboard" && <CustomDashboard state={customDashboard} onSave={saveCustomDashboard} ghiResolution={ghiResolution} />}
+          {activeView === "dashboard" && <CustomDashboard state={customDashboard} onSave={saveCustomDashboard} ghiResolution={ghiResolution} timeZone={timeZone} today={today} />}
           {activeView === "control-area-balance" && <ControlAreaBalance mode={balanceMode} onModeChange={setBalanceMode} onPin={pinWidget} isPinned={isPinned}
-            showImbalanceForecast={user?.id !== USER01_ID} />}
+            showImbalanceForecast={user?.id !== USER01_ID} timeZone={timeZone} today={today} />}
           {activeView === "switzerland-beta" && <SwitzerlandBeta mode={betaMode} onModeChange={setBetaMode}
             selected={ghiStationSelections[betaMode]} onSelectedChange={stations => saveGhiStationSelection(betaMode, stations)}
             calculatorSession={calculatorSession} onCalculatorSessionChange={updateCalculatorSession}
-            onPin={pinWidget} isPinned={isPinned} resolution={ghiResolution} />}
-          {activeView === "fog-map" && <FogMap resolution={ghiResolution} />}
+            onPin={pinWidget} isPinned={isPinned} resolution={ghiResolution} timeZone={timeZone} today={today} />}
+          {activeView === "fog-map" && <FogMap resolution={ghiResolution} timeZone={timeZone} today={today} />}
           {activeView === "empty" && (
             <div className="flex h-full min-h-[calc(100vh-4rem)] items-center justify-center p-8">
               <div className="max-w-md text-center">

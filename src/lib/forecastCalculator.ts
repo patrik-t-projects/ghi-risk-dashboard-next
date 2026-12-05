@@ -1,8 +1,11 @@
 import type { ForecastSegments, ForecastSeries } from "./forecastCsv";
+import { zonedTimeOptions, type DashboardTimeZone } from "./dashboardTime";
 
 export type CalculatorForecast = { member: string; label: string; ghi: number | null; control: boolean };
 export type CalculatorModel = "icon_ch1" | "icon_ch2";
 export type CalculatorDayInputs = { ghiDa: number[]; pvFeedIn: number[] };
+export type CalculatorUtcInputs = { ghiDa: (number | null)[]; pvFeedIn: (number | null)[] };
+export type CalculatorInputDays = Record<string, CalculatorUtcInputs>;
 export type CalculatorQuarter = { ghiDa: number; factor: number | null };
 export type DeltaRange = { min: number; max: number };
 
@@ -33,38 +36,74 @@ export function splitDailyPaste(text: string): { ghiDa: string; pvFeedIn: string
   return { ghiDa: rows.map(row => row[0]).join("\n"), pvFeedIn: rows.map(row => row[1]).join("\n") };
 }
 
-export function parseCalculatorDayInputs(ghiDaText: string, pvText: string): CalculatorDayInputs {
-  const ghiDa = pasteColumn(ghiDaText, "GHI DA", [24, QUARTERS_PER_DAY]);
+export function parseCalculatorDayInputs(ghiDaText: string, pvText: string, quarters = QUARTERS_PER_DAY): CalculatorDayInputs {
+  const hours = quarters / 4;
+  const ghiDa = pasteColumn(ghiDaText, "GHI DA", [hours, quarters]);
   return {
-    ghiDa: ghiDa.length === 24 ? ghiDa.flatMap(value => [value, value, value, value]) : ghiDa,
-    pvFeedIn: pasteColumn(pvText, "PV Einspeisung", [QUARTERS_PER_DAY]),
+    ghiDa: ghiDa.length === hours ? ghiDa.flatMap(value => [value, value, value, value]) : ghiDa,
+    pvFeedIn: pasteColumn(pvText, "PV Einspeisung", [quarters]),
   };
 }
 
-export function isCalculatorDayInputs(value: unknown): value is CalculatorDayInputs {
+export function isCalculatorDayInputs(value: unknown): value is CalculatorUtcInputs {
   if (!value || typeof value !== "object") return false;
-  const { ghiDa, pvFeedIn } = value as Partial<CalculatorDayInputs>;
-  return [ghiDa, pvFeedIn].every(column => Array.isArray(column) && column.length === QUARTERS_PER_DAY && column.every(Number.isFinite));
+  const { ghiDa, pvFeedIn } = value as Partial<CalculatorUtcInputs>;
+  return [ghiDa, pvFeedIn].every(column => Array.isArray(column) && column.length === QUARTERS_PER_DAY &&
+    column.every(entry => entry === null || Number.isFinite(entry)));
 }
 
-export function referenceTimesForDay(day: string): string[] {
-  const midnight = Date.parse(`${day}T00:00:00Z`);
-  if (!Number.isFinite(midnight)) return [];
-  return Array.from({ length: QUARTERS_PER_DAY }, (_, index) =>
-    new Date(midnight + index * MINUTES_PER_QUARTER * 60000).toISOString().replace(".000Z", "Z"));
+export function referenceTimesForDay(day: string, zone: DashboardTimeZone = "UTC"): string[] {
+  return day ? zonedTimeOptions(day, zone) : [];
 }
 
-export function calculatorQuarterAt(inputs: CalculatorDayInputs | undefined, time: string): CalculatorQuarter | null {
+const utcQuarterIndex = (time: string) => (Number(time.slice(11, 13)) * 60 + Number(time.slice(14, 16))) / MINUTES_PER_QUARTER;
+
+export function mergeCalculatorDayInputs(current: CalculatorInputDays, times: string[], inputs: CalculatorDayInputs): CalculatorInputDays {
+  const next = { ...current };
+  const updated = new Set<string>();
+  times.forEach((time, index) => {
+    const day = time.slice(0, 10);
+    if (!updated.has(day)) {
+      next[day] = {
+        ghiDa: current[day]?.ghiDa.slice() ?? Array(QUARTERS_PER_DAY).fill(null),
+        pvFeedIn: current[day]?.pvFeedIn.slice() ?? Array(QUARTERS_PER_DAY).fill(null),
+      };
+      updated.add(day);
+    }
+    const quarter = utcQuarterIndex(time);
+    next[day].ghiDa[quarter] = inputs.ghiDa[index];
+    next[day].pvFeedIn[quarter] = inputs.pvFeedIn[index];
+  });
+  return next;
+}
+
+export function savedCalculatorInputs(current: CalculatorInputDays, times: string[]): { ghiDa: string; pvFeedIn: string; complete: boolean } {
+  const ghiDa: string[] = [];
+  const pvFeedIn: string[] = [];
+  for (const time of times) {
+    const inputs = current[time.slice(0, 10)];
+    const index = utcQuarterIndex(time);
+    ghiDa.push(String(inputs?.ghiDa[index] ?? ""));
+    pvFeedIn.push(String(inputs?.pvFeedIn[index] ?? ""));
+  }
+  return {
+    ghiDa: ghiDa.some(Boolean) ? ghiDa.join("\n") : "",
+    pvFeedIn: pvFeedIn.some(Boolean) ? pvFeedIn.join("\n") : "",
+    complete: times.length > 0 && ghiDa.every(Boolean) && pvFeedIn.every(Boolean),
+  };
+}
+
+export function calculatorQuarterAt(inputs: CalculatorUtcInputs | undefined, time: string): CalculatorQuarter | null {
   if (!inputs || !time) return null;
-  const index = (Number(time.slice(11, 13)) * 60 + Number(time.slice(14, 16))) / MINUTES_PER_QUARTER;
+  const index = utcQuarterIndex(time);
   const ghiDa = inputs.ghiDa[index];
   const pv = inputs.pvFeedIn[index];
-  if (!Number.isFinite(ghiDa) || !Number.isFinite(pv)) return null;
+  if (ghiDa === null || pv === null || !Number.isFinite(ghiDa) || !Number.isFinite(pv)) return null;
   const factor = pv / ghiDa * PV_FACTOR_DENOMINATOR;
   return { ghiDa, factor: Number.isFinite(factor) ? factor : null };
 }
 
-export function calculatorHourQuarters(inputs: CalculatorDayInputs | undefined, hour: string): (CalculatorQuarter | null)[] {
+export function calculatorHourQuarters(inputs: CalculatorUtcInputs | undefined, hour: string): (CalculatorQuarter | null)[] {
   if (!inputs || !hour) return [];
   return ["00", "15", "30", "45"].map(minute => calculatorQuarterAt(inputs, `${hour.slice(0, 13)}:${minute}:00Z`));
 }

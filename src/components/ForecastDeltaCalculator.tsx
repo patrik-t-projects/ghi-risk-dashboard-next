@@ -5,18 +5,16 @@ import { fetchForecast } from "@/lib/forecastClient";
 import { combineStationDays } from "@/lib/forecastHistory";
 import { calculatorHourQuarters, calculatorQuarterAt, deltaAussp, formatRun, futureGhiValues, futureHourOptions,
   measuredGhiOptions, modelRunOptions, predictedDeltaRange, referenceTimesForDay,
-  type CalculatorDayInputs, type CalculatorForecast, type CalculatorModel, type CalculatorQuarter, type DeltaRange } from "@/lib/forecastCalculator";
+  type CalculatorDayInputs, type CalculatorForecast, type CalculatorInputDays, type CalculatorModel, type CalculatorQuarter, type DeltaRange } from "@/lib/forecastCalculator";
 import type { StationForecastResponse, StationSummary } from "@/lib/forecastCsv";
 import type { CalculatorSettings } from "@/lib/ghiCalculatorSession";
+import { localDay, timeZoneLabel, wallTime, zoneAbbreviation, zonedTimestamp, type DashboardTimeZone } from "@/lib/dashboardTime";
 import CalculatorDayInputsForm from "./CalculatorDayInputsForm";
 
 type CalculatorData = ReturnType<typeof combineStationDays>;
 type CalculatedRow = CalculatorForecast & { text: string; value: number | null; delta: DeltaRange | null };
 
 const numberValue = (value: string) => value.trim() === "" ? Number.NaN : Number(value);
-const formatHour = (value: string) => new Date(value).toLocaleString("en-GB", {
-  day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", hour12: false, timeZone: "UTC",
-}).replace(",", "") + " UTC";
 
 function NumericInput({ label, value, onChange, placeholder, unit }: {
   label: string; value: string; onChange: (value: string) => void; placeholder?: string; unit?: string;
@@ -30,7 +28,7 @@ function NumericInput({ label, value, onChange, placeholder, unit }: {
   </label>;
 }
 
-function ModelResults({ model, runs, activeRun, onRunChange, hours, activeHour, onHourChange, quarters, rows, onRowChange }: {
+function ModelResults({ model, runs, activeRun, onRunChange, hours, activeHour, onHourChange, quarters, rows, onRowChange, timeZone }: {
   model: CalculatorModel;
   runs: string[];
   activeRun: string;
@@ -41,6 +39,7 @@ function ModelResults({ model, runs, activeRun, onRunChange, hours, activeHour, 
   quarters: (CalculatorQuarter | null)[];
   rows: CalculatedRow[];
   onRowChange: (member: string, value: string) => void;
+  timeZone: DashboardTimeZone;
 }) {
   const [editingMember, setEditingMember] = useState<string | null>(null);
   const icon1 = model === "icon_ch1";
@@ -63,15 +62,15 @@ function ModelResults({ model, runs, activeRun, onRunChange, hours, activeHour, 
           <select value={activeHour} onChange={event => onHourChange(event.target.value)} disabled={!hours.length}
             className="mt-1 block w-full rounded-lg border border-white/15 bg-[#0d1d2b] px-3 py-2 text-sm text-white disabled:opacity-50">
             {!hours.length && <option value="">No future hour in selected data</option>}
-            {hours.map(hour => <option key={hour} value={hour}>{formatHour(hour)}</option>)}
+            {hours.map(hour => <option key={hour} value={hour}>{zonedTimestamp(Date.parse(hour), timeZone)}</option>)}
           </select>
         </label>
       </div>
       {activeHour && <div className="mt-3 text-sm text-slate-300">
-        <span className="text-slate-400">At {activeHour.slice(11, 13)}:30 UTC</span>
+        <span className="text-slate-400">At {zonedTimestamp(Date.parse(activeHour) + 1800000, timeZone).slice(13)}</span>
         <span className="ml-3">GHI DA {halfHour ? `${halfHour.ghiDa} W/m²` : "—"}</span>
         <span className="ml-3">Factor {halfHour?.factor?.toFixed(3) ?? "—"}</span>
-        {quarters.length === 0 && <p className="mt-1 text-xs text-slate-400">Save daily inputs for {activeHour.slice(0, 10)} UTC to calculate the range.</p>}
+        {quarters.every(quarter => quarter === null) && <p className="mt-1 text-xs text-slate-400">Save daily inputs for {localDay(Date.parse(activeHour), timeZone)} ({timeZoneLabel(timeZone)}) to calculate the range.</p>}
         {quarters.some(quarter => quarter?.factor == null) && <p className="mt-1 text-xs text-slate-400">The range requires a factor in all four quarters. A zero GHI DA gives no factor.</p>}
       </div>}
     </div>
@@ -98,7 +97,8 @@ function ModelResults({ model, runs, activeRun, onRunChange, hours, activeHour, 
   </section>;
 }
 
-export default function ForecastDeltaCalculator({ stations, mode, from, to, refreshToken, settings, onSettingsChange, dailyInputs, onSaveDay }: {
+export default function ForecastDeltaCalculator({ stations, mode, from, to, refreshToken, settings, onSettingsChange, dailyInputs, onSaveDay,
+  timeZone = "UTC" }: {
   stations: StationSummary[];
   mode: "today" | "history";
   from: string;
@@ -106,8 +106,9 @@ export default function ForecastDeltaCalculator({ stations, mode, from, to, refr
   refreshToken: number;
   settings: CalculatorSettings;
   onSettingsChange: (settings: CalculatorSettings) => void;
-  dailyInputs: Record<string, CalculatorDayInputs>;
-  onSaveDay: (day: string, inputs: CalculatorDayInputs) => void;
+  dailyInputs: CalculatorInputDays;
+  onSaveDay: (times: string[], inputs: CalculatorDayInputs) => void;
+  timeZone?: DashboardTimeZone;
 }) {
   const [loaded, setLoaded] = useState<{ key: string; data: CalculatorData } | null>(null);
   const [loading, setLoading] = useState(false);
@@ -149,20 +150,21 @@ export default function ForecastDeltaCalculator({ stations, mode, from, to, refr
       if (interval) clearInterval(interval);
       document.removeEventListener("visibilitychange", load);
     };
-  }, [activeStationId, mode, from, to, requestKey, refreshToken, retry]);
+  }, [activeStationId, mode, from, to, requestKey, refreshToken, retry, timeZone]);
 
   const measurements = useMemo(() => data ? measuredGhiOptions(data.segments) : [], [data]);
   const measuredByTime = useMemo(() => new Map(measurements.map(({ time, value }) => [time, value])), [measurements]);
   const defaultTime = (mode === "today" ? measurements.at(-1)?.time : measurements[0]?.time) ?? "";
-  const selectedDay = currentTime.slice(0, 10);
-  const referenceDay = selectedDay >= from && selectedDay <= to ? selectedDay : defaultTime.slice(0, 10) || from;
-  const referenceOptions = useMemo(() => referenceTimesForDay(referenceDay), [referenceDay]);
+  const zoneLabel = timeZoneLabel(timeZone);
+  const selectedDay = Number.isFinite(Date.parse(currentTime)) ? localDay(Date.parse(currentTime), timeZone) : "";
+  const referenceDay = selectedDay >= from && selectedDay <= to ? selectedDay : defaultTime ? localDay(Date.parse(defaultTime), timeZone) : from;
+  const referenceOptions = useMemo(() => referenceTimesForDay(referenceDay, timeZone), [referenceDay, timeZone]);
   const activeCurrentTime = referenceOptions.includes(currentTime) ? currentTime
     : referenceOptions.includes(defaultTime) ? defaultTime : referenceOptions[0] ?? "";
   const currentEditKey = `${requestKey}:${activeCurrentTime}`;
   const automaticCurrentGhi = measuredByTime.get(activeCurrentTime);
   const currentGhiText = currentGhiEdits[currentEditKey] ?? String(automaticCurrentGhi ?? "");
-  const referenceQuarter = calculatorQuarterAt(dailyInputs[referenceDay], activeCurrentTime);
+  const referenceQuarter = calculatorQuarterAt(dailyInputs[activeCurrentTime.slice(0, 10)], activeCurrentTime);
   const baseDelta = deltaAussp(numberValue(currentDelta), numberValue(currentGhiText), referenceQuarter);
   const icon1Runs = useMemo(() => data && activeCurrentTime ? modelRunOptions(data.segments, "icon_ch1", activeCurrentTime, mode === "history") : [],
     [data, activeCurrentTime, mode]);
@@ -203,27 +205,29 @@ export default function ForecastDeltaCalculator({ stations, mode, from, to, refr
       {loading && <span role="status" className="text-xs text-slate-400">Loading station data…</span>}
     </div>
     {error && <div role="alert" className="mb-5 rounded-xl border border-amber-300/25 p-4 text-sm text-amber-100">{error}<button type="button" className="ml-4 underline" onClick={() => setRetry(value => value + 1)}>Retry</button></div>}
-    <CalculatorDayInputsForm defaultDay={referenceDay} dailyInputs={dailyInputs} onSave={onSaveDay} />
+    <CalculatorDayInputsForm defaultDay={referenceDay} dailyInputs={dailyInputs} timeZone={timeZone} onSave={onSaveDay} />
     <div className={from === to ? "grid gap-4 md:grid-cols-2" : "grid gap-4 md:grid-cols-3"}>
       <label className="text-xs text-slate-400">Station
         <select value={activeStationId} onChange={event => updateSetting("stationId", event.target.value)} className="mt-1 block w-full rounded-lg border border-white/15 bg-[#0d1d2b] px-3 py-2 text-sm text-white">
           {stations.map(station => <option key={station.id} value={station.id}>{station.id}{station.name !== station.id ? ` · ${station.name}` : ""}</option>)}
         </select>
       </label>
-      {from !== to && <label className="text-xs text-slate-400">Reference date (UTC)
+      {from !== to && <label className="text-xs text-slate-400">Reference date ({zoneLabel})
         <input type="date" value={referenceDay} min={from} max={to}
           onChange={event => {
             const day = event.target.value;
-            if (day >= from && day <= to) updateSetting("currentTime", `${day}${activeCurrentTime.slice(10) || "T00:00:00Z"}`);
+            if (day >= from && day <= to) updateSetting("currentTime", referenceTimesForDay(day, timeZone)[0] ?? "");
           }}
           className="mt-1 block w-full rounded-lg border border-white/15 bg-[#0d1d2b] px-3 py-2 text-sm text-white [color-scheme:dark]" />
       </label>}
-      <label className="text-xs text-slate-400">Reference time (UTC)
+      <label className="text-xs text-slate-400">Reference time ({zoneLabel})
         <select value={activeCurrentTime} onChange={event => updateSetting("currentTime", event.target.value)}
           className="mt-1 block w-full rounded-lg border border-white/15 bg-[#0d1d2b] px-3 py-2 text-sm text-white">
-          {referenceOptions.map(time => <option key={time} value={time}>
-            {time.slice(11, 16)}{measuredByTime.has(time) ? "" : " · manual GHI"}
-          </option>)}
+          {referenceOptions.map(time => {
+            const instant = Date.parse(time);
+            const label = timeZone === "UTC" ? time.slice(11, 16) : `${wallTime(instant, timeZone).slice(11, 16)} ${zoneAbbreviation(instant, timeZone)}`;
+            return <option key={time} value={time}>{label}{measuredByTime.has(time) ? "" : " · manual GHI"}</option>;
+          })}
         </select>
       </label>
     </div>
@@ -253,13 +257,13 @@ export default function ForecastDeltaCalculator({ stations, mode, from, to, refr
         <p className="mt-2 text-xs text-slate-500">Current Delta − (Reference factor / 125) × (Current GHI − GHI DA current)</p></div>
       <div className="rounded-xl border border-white/10 bg-[#0d1d2b]/70 p-4"><p className="text-xs text-slate-500">Future calculation</p>
         <p className="mt-2 text-sm text-slate-300">Delta Aussp. + (Quarter-hour factor / 125) × (Future GHI − Quarter-hour GHI DA)</p>
-        <p className="mt-2 text-xs text-slate-500">Each range uses all four quarters of the selected UTC hour. Future GHI is editable per row.</p></div>
+        <p className="mt-2 text-xs text-slate-500">Each range uses all four quarters of the selected hour. Future GHI is editable per row.</p></div>
     </div>
     <div className="mt-6 grid items-start gap-5 xl:grid-cols-2">
-      <ModelResults model="icon_ch1" runs={icon1Runs} activeRun={activeIcon1Run} onRunChange={value => updateSetting("icon1Run", value)}
+      <ModelResults model="icon_ch1" timeZone={timeZone} runs={icon1Runs} activeRun={activeIcon1Run} onRunChange={value => updateSetting("icon1Run", value)}
         hours={icon1Hours} activeHour={activeIcon1Hour} onHourChange={value => updateSetting("icon1Hour", value)} quarters={icon1.quarters} rows={icon1.rows}
         onRowChange={(member, value) => updateFuture(icon1.key, member, value)} />
-      <ModelResults model="icon_ch2" runs={icon2Runs} activeRun={activeIcon2Run} onRunChange={value => updateSetting("icon2Run", value)}
+      <ModelResults model="icon_ch2" timeZone={timeZone} runs={icon2Runs} activeRun={activeIcon2Run} onRunChange={value => updateSetting("icon2Run", value)}
         hours={icon2Hours} activeHour={activeIcon2Hour} onHourChange={value => updateSetting("icon2Hour", value)} quarters={icon2.quarters} rows={icon2.rows}
         onRowChange={(member, value) => updateFuture(icon2.key, member, value)} />
     </div>

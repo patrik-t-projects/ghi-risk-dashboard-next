@@ -6,12 +6,14 @@ import { createRequire } from 'node:module';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import ts from 'typescript';
+import { dashboardTime } from './helpers/dashboard-time.mjs';
 
 const require = createRequire(import.meta.url);
 const context = { exports: {}, require: name => {
   if (name.startsWith('react')) return require(name);
   if (name === '@/lib/fogClient') return { fetchFogForecast: () => Promise.reject(Error('not called during render')) };
   if (name === '@/lib/fogCsv') return { fogRecordsAtTime: () => [] };
+  if (name === '@/lib/dashboardTime') return dashboardTime;
   if (name === '@/lib/fogGrid') return {
     distanceToGridEdgeKm: () => 0, fogGridComponents: () => [], fogGridKey: () => 'grid', gridDistanceKm: () => 0, uniqueFogGridPoints: () => [],
   };
@@ -41,7 +43,7 @@ test('Fog map Beta follows GHI map in dashboard navigation and renders locally',
   assert.ok(betaIndex >= 0 && fogIndex > betaIndex);
   assert.match(source, /label: "GHI map"/);
   assert.match(source, /label: "Fog map – Beta"/);
-  assert.match(source, /activeView === "fog-map" && <FogMap resolution={ghiResolution} \/>/);
+  assert.match(source, /activeView === "fog-map" && <FogMap resolution={ghiResolution} timeZone={timeZone} today={today} \/>/);
 });
 
 test('Fog map labels the two 00 UTC choices and includes detailed hover fields', () => {

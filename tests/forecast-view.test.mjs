@@ -6,6 +6,7 @@ import { createRequire } from 'node:module';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import ts from 'typescript';
+import { dashboardTime } from './helpers/dashboard-time.mjs';
 
 const require = createRequire(import.meta.url);
 const context = { exports: {}, require: name => {
@@ -15,6 +16,8 @@ const context = { exports: {}, require: name => {
   if (name === './StationPlots') return { default: () => null };
   if (name === '@/lib/forecastClient') return {};
   if (name === '@/lib/forecastExport') return {};
+  if (name === '@/lib/dashboardTime') return dashboardTime;
+  if (name === '@/lib/forecastCalculator') return {};
   throw Error(`Unexpected dependency: ${name}`);
 } };
 vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/components/SwitzerlandBeta.tsx', 'utf8'), {

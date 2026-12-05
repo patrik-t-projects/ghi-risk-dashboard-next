@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import vm from 'node:vm';
 import crypto from 'node:crypto';
 import ts from 'typescript';
+import { dashboardTime } from './helpers/dashboard-time.mjs';
 
 function compile(file, require = () => { throw Error('Unexpected dependency'); }, extras = {}) {
   const context = { exports: {}, require, ...extras };
@@ -18,7 +19,7 @@ const history = compile('src/lib/forecastHistory.ts');
 const csv = (day, value = 1) => 'datetime,station_abbr,grid_coordinates,Model,Runtime,measured_ghi,control,member_1\n' +
   `${day}T00:15:00Z,CHZ,"47.18,8.46",ICON1,12.09.2026 00 UTC,0,${value},2\n`;
 
-function mockSource() {
+function mockSource(contentForPath) {
   let daily = { name: 'daily.csv', id: 'daily-1', updated_at: 'v1', metadata: { size: 100, eTag: '1' } };
   const monthly = [
     { name: '2026-09.csv', id: 'month-9', updated_at: 'v1', metadata: { eTag: '9' } },
@@ -31,8 +32,8 @@ function mockSource() {
       downloads.push(path);
       assert.ok(options.cacheNonce);
       assert.equal(parameters.cache, 'no-store');
-      const content = path.endsWith('daily.csv') ? csv('2026-10-09', daily.updated_at === 'v1' ? 1 : 9) :
-        path.endsWith('2026-09.csv') ? csv('2026-09-12', 2) : csv('2026-10-01', 3);
+      const content = contentForPath?.(path) ?? (path.endsWith('daily.csv') ? csv('2026-10-09', daily.updated_at === 'v1' ? 1 : 9) :
+        path.endsWith('2026-09.csv') ? csv('2026-09-12', 2) : csv('2026-10-01', 3));
       return { data: new Blob([content]), error: null };
     },
   };
@@ -90,6 +91,24 @@ test('station range filtering keeps only selected UTC days', async () => {
   assert.equal(detail.station.id, 'CHZ');
   assert.equal(detail.station.rows.length, 1);
   assert.equal(mock.source.stationDetail(snapshots[0], '2026-09-13', '2026-09-13'), null);
+});
+
+test('Zurich Today joins the previous UTC month with the daily file and clips both edges', async () => {
+  const mock = mockSource(path => {
+    const data = path.endsWith('daily.csv')
+      ? [['2026-10-01T00:00:00Z', '01.10.2026 00 UTC'], ['2026-10-01T22:00:00Z', '01.10.2026 00 UTC']]
+      : [['2026-09-30T21:45:00Z', '30.09.2026 18 UTC'], ['2026-09-30T22:00:00Z', '30.09.2026 18 UTC']];
+    return 'datetime,station_abbr,grid_coordinates,Model,Runtime,measured_ghi,control,member_1\n' +
+      data.map(([time, run]) => `${time},CHZ,"47.18,8.46",ICON1,${run},0,1,2`).join('\n');
+  });
+  const bounds = dashboardTime.calendarBounds('2026-10-01', '2026-10-01', 'Europe/Zurich');
+  const snapshots = await mock.source.loadStationForecastWindow('CHZ', 'today', bounds, Date.parse('2026-10-01T10:00:00Z'));
+  assert.deepEqual([...mock.downloads].sort(), ['forecast/stations/CHZ/daily.csv', 'forecast/stations/CHZ/monthly/2026-09.csv']);
+  const details = Array.from(snapshots, snapshot => mock.source.stationDetail(snapshot, '2026-09-30', '2026-10-01', bounds));
+  assert.deepEqual(details.flatMap(detail => Array.from(detail.station.rows, row => row.time)), [
+    '2026-09-30T22:00:00Z', '2026-10-01T00:00:00Z',
+  ]);
+  assert.equal(details[0].series[0].run, '20260930T180000Z');
 });
 
 test('single-day history removes month-wide runtimes outside the selected runtime day', () => {
@@ -178,9 +197,9 @@ test('Actual GHI hover does not reuse stale values and plots current UTC minute'
   assert.match(source, /\.\.\.actual\.native/);
   assert.match(source, /line: \{ color: "#16a34a", width: 3\.2 \}/);
   assert.match(source, /x0: nowMinute, x1: nowMinute/);
-  assert.match(source, /Now · \$\{nowMinute\.slice\(11, 16\)\} UTC/);
+  assert.match(source, /Now · \$\{zonedTimestamp/);
   assert.match(source, /color: "#000000", width: 1\.5/);
   assert.match(source, /setInterval\(update, 60000\)/);
-  assert.match(source, /unifiedhovertitle: \{ text: "%\{x\|%d %b<br>%H:%M\}" \}/);
+  assert.match(source, /plotTimeAxis\(timeZone,/);
   assert.doesNotMatch(source, /<span style=.*Actual GHI/);
 });

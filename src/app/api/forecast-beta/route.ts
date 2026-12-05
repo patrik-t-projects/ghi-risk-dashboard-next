@@ -1,6 +1,7 @@
 import { createClient } from "@supabase/supabase-js";
 import { forecastStations } from "@/lib/forecastStationCatalog";
-import { ForecastSourceError, loadStationForecast, stationDetail, validDay } from "@/lib/forecastSource";
+import { ForecastSourceError, loadStationForecast, loadStationForecastWindow, stationDetail, validDay } from "@/lib/forecastSource";
+import { calendarBounds, localDay, normalizeDashboardTimeZone } from "@/lib/dashboardTime";
 
 export const runtime = "nodejs";
 export const maxDuration = 60;
@@ -18,7 +19,9 @@ export async function GET(request: Request) {
 
   const params = new URL(request.url).searchParams;
   const view = params.get("view") ?? "today";
-  const today = new Date().toISOString().slice(0, 10);
+  const zone = normalizeDashboardTimeZone(data.user.user_metadata?.dashboard_time_zone);
+  const now = Date.now();
+  const today = localDay(now, zone);
   if (view === "catalog") return Response.json({ stations: forecastStations, today }, { headers });
   const station = params.get("station") ?? "";
   const from = view === "today" ? today : params.get("from") ?? "";
@@ -29,9 +32,13 @@ export async function GET(request: Request) {
     return Response.json({ error: "Invalid forecast request." }, { status: 400, headers });
   }
   try {
-    const snapshots = await loadStationForecast(station, view, from, to);
+    const bounds = calendarBounds(from, to, zone);
+    const snapshots = zone === "UTC" ? await loadStationForecast(station, view, from, to)
+      : await loadStationForecastWindow(station, view, bounds, now);
+    const utcFrom = localDay(bounds.start, "UTC");
+    const utcTo = localDay(bounds.end - 1, "UTC");
     const segments = snapshots.flatMap(snapshot => {
-      const detail = stationDetail(snapshot, from, to);
+      const detail = stationDetail(snapshot, utcFrom, utcTo, bounds);
       return detail ? [detail] : [];
     });
     if (!segments.length) return Response.json({ error: "No forecast data is available for this range.", code: "station_not_found" },

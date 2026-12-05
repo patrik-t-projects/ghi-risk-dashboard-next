@@ -6,8 +6,12 @@ import { createRequire } from 'node:module';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import ts from 'typescript';
+import { dashboardTime } from './helpers/dashboard-time.mjs';
 
-const context = { exports: {}, require: name => { throw Error(`Unexpected dependency: ${name}`); } };
+const context = { exports: {}, require: name => {
+  if (name === './dashboardTime') return dashboardTime;
+  throw Error(`Unexpected dependency: ${name}`);
+} };
 vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/lib/forecastCalculator.ts', 'utf8'), {
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
 }).outputText, context);
@@ -112,6 +116,7 @@ test('calculator renders a manual reference time and both model ranges with thei
     } };
     if (name === 'react/jsx-runtime') return require(name);
     if (name === '@/lib/forecastCalculator') return calculator;
+    if (name === '@/lib/dashboardTime') return dashboardTime;
     if (name === '@/lib/forecastClient' || name === '@/lib/forecastHistory') return {};
     if (name === './CalculatorDayInputsForm') return { default: () => null };
     throw Error(`Unexpected dependency: ${name}`);

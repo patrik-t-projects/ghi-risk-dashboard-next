@@ -2,6 +2,7 @@
 
 import type { ControlAreaBalanceRow } from "./controlAreaBalanceCsv";
 import { saveDownload } from "./forecastExport";
+import { offsetTimestamp, type DashboardTimeZone } from "./dashboardTime";
 
 const EXPORT_WIDTH = 1200;
 const EXPORT_HEIGHT = 650;
@@ -16,17 +17,17 @@ function swissgridTimestamp(value: string) {
   return `${two(instant.getUTCDate())}.${two(instant.getUTCMonth() + 1)}.${instant.getUTCFullYear()} ${two(instant.getUTCHours())}:${two(instant.getUTCMinutes())}`;
 }
 
-export function controlAreaBalanceCsv(rows: ControlAreaBalanceRow[]) {
+export function controlAreaBalanceCsv(rows: ControlAreaBalanceRow[], timeZone: DashboardTimeZone = "UTC") {
   const records = rows.map(row => [
-    swissgridTimestamp(row.time),
+    timeZone === "UTC" ? swissgridTimestamp(row.time) : offsetTimestamp(row.time, timeZone),
     row.imbalance ?? "",
     row.aep ?? "",
   ].join(";"));
-  return ["Date Time [UTC];Total System Imbalance;AEP EUR/MWh", ...records].join("\r\n") + "\r\n";
+  return [`Date Time [${timeZone}];Total System Imbalance;AEP EUR/MWh`, ...records].join("\r\n") + "\r\n";
 }
 
-export function exportControlAreaBalanceCsv(rows: ControlAreaBalanceRow[], from: string, to: string) {
-  saveDownload(new Blob([controlAreaBalanceCsv(rows)], { type: "text/csv;charset=utf-8" }),
+export function exportControlAreaBalanceCsv(rows: ControlAreaBalanceRow[], from: string, to: string, timeZone: DashboardTimeZone = "UTC") {
+  saveDownload(new Blob([controlAreaBalanceCsv(rows, timeZone)], { type: "text/csv;charset=utf-8" }),
     `ch_imbalance_aep_${periodName(from, to)}.csv`);
 }
 
