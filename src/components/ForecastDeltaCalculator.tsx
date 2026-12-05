@@ -42,6 +42,7 @@ function ModelResults({ model, runs, activeRun, onRunChange, hours, activeHour, 
   rows: CalculatedRow[];
   onRowChange: (member: string, value: string) => void;
 }) {
+  const [editingMember, setEditingMember] = useState<string | null>(null);
   const icon1 = model === "icon_ch1";
   const name = icon1 ? "ICON1" : "ICON2";
   const halfHour = quarters[2];
@@ -81,7 +82,13 @@ function ModelResults({ model, runs, activeRun, onRunChange, hours, activeHour, 
         </tr></thead>
         <tbody className="divide-y divide-white/5">{rows.map(row => <tr key={row.member} className={row.control ? (icon1 ? "bg-amber-300/[0.05]" : "bg-cyan-400/[0.06]") : "hover:bg-white/[0.025]"}>
           <td className="px-4 py-2.5 font-medium text-slate-200">{row.label}{row.control && <span className={`ml-2 rounded px-2 py-0.5 text-[10px] font-semibold uppercase ${icon1 ? "bg-amber-300/15 text-amber-200" : "bg-cyan-400/15 text-cyan-200"}`}>Control</span>}</td>
-          <td className="px-4 py-2.5"><input type="number" step="any" value={row.text} onChange={event => onRowChange(row.member, event.target.value)}
+          <td className="px-4 py-2.5"><input type="number" step="any"
+            value={editingMember === row.member ? row.text : row.value?.toFixed(2) ?? ""}
+            onChange={event => {
+              setEditingMember(row.member);
+              onRowChange(row.member, event.target.value);
+            }}
+            onBlur={() => setEditingMember(null)}
             aria-label={`${name} ${row.label} future GHI`} className="w-36 rounded border border-white/10 bg-[#0d1d2b] px-2 py-1.5 text-white outline-none focus:border-cyan-400/50" /></td>
           <td className="px-4 py-2.5 text-right tabular-nums text-slate-200">{row.delta === null ? "—" : `${row.delta.min.toFixed(2)} to ${row.delta.max.toFixed(2)}`}</td>
         </tr>)}</tbody>
@@ -234,7 +241,7 @@ export default function ForecastDeltaCalculator({ stations, mode, from, to, refr
           </div>
           <div>
             <dt className="text-xs text-slate-400">Reference factor</dt>
-            <dd className="mt-2 text-sm">{referenceQuarter?.factor?.toFixed(3) ?? "—"}</dd>
+            <dd className="mt-2 text-sm">{referenceQuarter?.factor?.toFixed(2) ?? "—"}</dd>
           </div>
         </dl>
       </div>

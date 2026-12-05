@@ -121,7 +121,8 @@ test('calculator renders a manual reference time and both model ranges with thei
   }).outputText, componentContext);
   const html = renderToStaticMarkup(React.createElement(componentContext.exports.default, {
     stations: [{ id: 'CHZ', name: 'Cham' }], mode: 'history', from: day, to: day, refreshToken: 0,
-    settings: { stationId: 'CHZ', currentTime, currentDelta: '100', futureEdits: {},
+    settings: { stationId: 'CHZ', currentTime, currentDelta: '100',
+      futureEdits: { [`${requestKey}:${currentTime}:icon_ch1:${run06}:${day}T08:00:00Z`]: { member_1: '585.1267' } },
       currentGhiEdits: { [`${requestKey}:${currentTime}`]: '500' } },
     dailyInputs: { [day]: dayInputs }, onSettingsChange: () => {},
   }));
@@ -130,6 +131,9 @@ test('calculator renders a manual reference time and both model ranges with thei
   assert.match(html, /07:15<\/option>/);
   assert.match(html, /value="500"/);
   assert.match(html, /At 08:30 UTC/);
+  assert.match(html, /Reference factor<\/dt><dd[^>]*>5\.00<\/dd>/);
+  assert.match(html, /aria-label="ICON1 Member 1 future GHI"[^>]*value="585\.13"/);
+  assert.match(html, /aria-label="ICON2 Control future GHI"[^>]*value="600\.00"/);
   assert.match(html, /Factor 5\.000/);
   assert.match(html, /Predicted Delta range \[MW\]/);
   assert.match(html, /101\.50 to 107\.50/);
