@@ -34,6 +34,8 @@ const project = ([longitude, latitude]: Point): Point => [longitude * Math.PI / 
 const formatRuntime = (runtime: string) => `${runtime.slice(8, 10)}.${runtime.slice(5, 7)}. ${Number(runtime.slice(11, 13))} UTC`;
 const formatElevation = (elevation: number) => `${Number(elevation.toFixed(1))} m ASL`;
 const SLOT_LABELS: Record<FogRuntimeSlot, string> = { "day-ahead": "Day-Ahead 0 UTC", "intraday-00": "Intraday 0 UTC" };
+const FOG_COLORS: [number, number, number][] = [[15, 38, 73], [20, 112, 176], [38, 198, 193], [242, 208, 68], [224, 63, 91]];
+const FOG_GRADIENT = `linear-gradient(to top, ${FOG_COLORS.map(color => `rgb(${color.join(",")})`).join(", ")})`;
 
 function probabilityAt(records: FogDisplayRecord[], longitude: number, latitude: number): number {
   let weighted = 0; let total = 0;
@@ -47,10 +49,9 @@ function probabilityAt(records: FogDisplayRecord[], longitude: number, latitude:
 }
 
 function fogColor(value: number): [number, number, number] {
-  const colors: [number, number, number][] = [[15, 38, 73], [20, 112, 176], [38, 198, 193], [242, 208, 68], [224, 63, 91]];
-  const scaled = Math.max(0, Math.min(1, value)) * (colors.length - 1);
-  const lower = Math.floor(scaled); const upper = Math.min(colors.length - 1, lower + 1); const fraction = scaled - lower;
-  return colors[lower].map((component, index) => Math.round(component + (colors[upper][index] - component) * fraction)) as [number, number, number];
+  const scaled = Math.max(0, Math.min(1, value)) * (FOG_COLORS.length - 1);
+  const lower = Math.floor(scaled); const upper = Math.min(FOG_COLORS.length - 1, lower + 1); const fraction = scaled - lower;
+  return FOG_COLORS[lower].map((component, index) => Math.round(component + (FOG_COLORS[upper][index] - component) * fraction)) as [number, number, number];
 }
 
 export default function FogMap({ resolution, timeZone = "UTC", today = localDay(Date.now(), timeZone) }: {
@@ -253,8 +254,8 @@ export default function FogMap({ resolution, timeZone = "UTC", today = localDay(
   function showGridHover(event: ReactPointerEvent<SVGGElement>, record: FogDisplayRecord) {
     if (mapDrag.current) { setHover(null); return; }
     const bounds = event.currentTarget.ownerSVGElement?.getBoundingClientRect(); if (!bounds) return;
-    const left = Math.min(bounds.width - 265, Math.max(8, event.clientX - bounds.left + 14));
-    const top = Math.min(bounds.height - 245, Math.max(8, event.clientY - bounds.top + 14));
+    const left = Math.max(8, Math.min(bounds.width - 265, event.clientX - bounds.left + 14));
+    const top = Math.max(8, Math.min(bounds.height - 245, event.clientY - bounds.top + 14));
     setHover({ left, top, gridKey: fogGridKey(record) });
   }
 
@@ -274,100 +275,114 @@ export default function FogMap({ resolution, timeZone = "UTC", today = localDay(
   return <div className="h-[calc(100dvh-4rem)] overflow-y-auto p-4 sm:p-6">
     <div className="mb-5 flex flex-wrap items-end justify-between gap-4">
       <div><p className="text-[10px] font-semibold uppercase tracking-[0.22em] text-cyan-400">Fog map · Beta</p><h2 className="mt-2 text-2xl font-semibold">ICON-CH2 fog probability</h2><p className="mt-2 text-sm text-slate-400">Grid-aware local field from 11 configured locations · {zoneLabel}</p></div>
-      <label className="text-xs text-slate-400">Forecast runtime
-        <select value={runtime} onChange={event => setRuntime(event.target.value)} className="mt-1 block min-w-64 rounded-lg border border-white/10 bg-[#0d1d2b] px-3 py-2 text-sm text-slate-100">
-          {catalog?.runtimes.map(option => <option key={option.slot} value={option.runtime} disabled={!option.available}>{SLOT_LABELS[option.slot]} ({formatRuntime(option.runtime)}){option.available ? "" : " — unavailable"}</option>)}
-        </select>
-      </label>
-    </div>
-    {error && <div role="alert" className="mb-4 rounded-xl border border-amber-300/30 p-4 text-sm text-amber-100">{error}<button type="button" className="ml-4 underline" onClick={() => setAttempt(current => current + 1)}>Retry</button></div>}
-    <section className={styles.mapCard} aria-label="Switzerland fog map">
-      {loading && <p role="status" className="absolute left-5 top-5 z-20 rounded bg-[#071018]/80 px-3 py-2 text-xs text-slate-300">Loading fog forecast…</p>}
-      <div className="absolute right-4 top-4 z-20 flex overflow-hidden rounded-lg border border-white/15 bg-[#0d1d2b]/90" aria-label="Map zoom controls">
-        <button type="button" className="px-3 py-2 text-lg hover:bg-white/10" onClick={() => zoomMap(1.5)} aria-label="Zoom map in">+</button>
-        <button type="button" className="border-x border-white/10 px-3 py-2 text-lg hover:bg-white/10" onClick={() => zoomMap(1 / 1.5)} aria-label="Zoom map out">−</button>
-        <button type="button" className="px-3 py-2 text-xs hover:bg-white/10" onClick={() => setMapView(INITIAL_VIEW)}>Reset</button>
-      </div>
-      <div className="absolute right-4 top-16 z-20 flex h-[65%] min-h-52 flex-col items-center rounded-xl border border-white/15 bg-[#071018]/88 px-3 py-3 shadow-xl">
-        <span className="text-[10px] text-slate-400">Elevation</span>
-        <output className="mt-1 text-xs font-semibold tabular-nums text-cyan-200">{elevation === undefined ? "—" : formatElevation(elevation)}</output>
-        <span className="mt-2 text-[9px] text-slate-500">{elevations.length ? formatElevation(elevations[elevations.length - 1]) : ""}</span>
-        <input aria-label="Elevation above sea level" aria-valuetext={elevation === undefined ? undefined : formatElevation(elevation)}
-          type="range" min="0" max={Math.max(0, elevations.length - 1)} step="1" value={elevationIndex} disabled={elevations.length < 2}
-          onChange={event => setSelectedElevation(elevations[Number(event.target.value)])}
-          className="my-1 min-h-32 flex-1 accent-cyan-400" style={{ writingMode: "vertical-lr", direction: "rtl" }} />
-        <span className="text-[9px] text-slate-500">{elevations.length ? formatElevation(elevations[0]) : ""}</span>
-      </div>
-      <svg ref={mapElement} viewBox={`${mapView.x} ${mapView.y} ${mapView.width} ${mapView.height}`}
-        onPointerDown={startMapDrag} onPointerMove={moveMap} onPointerUp={endMapDrag} onPointerCancel={endMapDrag}
-        onPointerLeave={() => { if (!mapDrag.current) setHover(null); }} onDoubleClick={() => setMapView(INITIAL_VIEW)} className={styles.map}
-        aria-label="Map of Switzerland with canton and postal-code boundaries and a local fog-probability field. Use the mouse wheel or zoom buttons to zoom and drag to pan.">
-        <defs>
-          <linearGradient id="fog-map-canton-fill" x2="0.4" y2="1"><stop stopColor="#203c50" /><stop offset="1" stopColor="#142a3b" /></linearGradient>
-          <pattern id="fog-grid-unavailable" width="2.4" height="2.4" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
-            <rect width="2.4" height="2.4" fill="#233b4e" />
-            <path d="M1.2 0V2.4" stroke="#e2e8f0" strokeWidth="1" />
-          </pattern>
-        </defs>
-        <g fill="url(#fog-map-canton-fill)" stroke="#698598" strokeWidth="0.85" strokeLinejoin="round" fillRule="evenodd">
-          {projection?.cantonPaths.map(canton => <path key={canton.name} d={canton.path}><title>{canton.name}</title></path>)}
-        </g>
-        {isolatedFills.map(fill => <path key={`isolated-${fill.key}`} d={fill.path} fill={`rgb(${fill.color.join(",")})`} fillOpacity="0.82" stroke="none" />)}
-        {fogLayers.map(layer => <image key={layer.key} href={layer.href} x={layer.x} y={layer.y} width={layer.width} height={layer.height} preserveAspectRatio="none" />)}
-        <path d={projection?.postcodePath} fill="none" stroke="#dbeafe" strokeOpacity="0.38" strokeWidth="0.28" vectorEffect="non-scaling-stroke" pointerEvents="none" />
-        <g fill="#1688b5" fillOpacity="0.62" stroke="#74ccec" strokeWidth="0.65" strokeLinejoin="round" fillRule="evenodd" pointerEvents="none">
-          {projection?.lakePaths.map(lake => <path key={lake.name} d={lake.path} />)}
-        </g>
-        <g>{projection && forecastGridPoints.map(record => {
-          const [x, y] = projection.xy([record.gridLongitude, record.gridLatitude]);
-          const key = fogGridKey(record);
-          const available = availablePoints.has(key);
-          return <g key={key} role="img" aria-label={`${record.locationId}: ${available ? "Fog forecast available" : "Fog forecast unavailable"}`}
-            className="cursor-help" onPointerEnter={event => showGridHover(event, record)} onPointerMove={event => showGridHover(event, record)} onPointerLeave={() => setHover(null)}>
-            <circle cx={x} cy={y} r="3.2" fill="transparent" />
-            <circle cx={x} cy={y} r="2.6" fill={available ? "#f8fafc" : "url(#fog-grid-unavailable)"}
-              stroke={available ? "#071018" : "#cbd5e1"} strokeWidth="0.8" />
-          </g>;
-        })}</g>
-      </svg>
-      {hover && <div className="pointer-events-none absolute z-30 w-64 rounded-xl border border-white/15 bg-[#071018]/95 p-3 text-[11px] shadow-2xl" style={{ left: hover.left, top: hover.top }}>
-        {selectedTime && <p className="mb-2 font-semibold text-slate-100">{formatTime(selectedTime)}</p>}
-        <dl className="grid grid-cols-[1fr_auto] gap-x-3 gap-y-1 text-slate-300">
-          <dt>Fog probability</dt><dd className={hover.sample ? "font-semibold text-cyan-200" : "text-slate-400"}>
-            {hover.sample ? `${(hover.sample.fogProbability * 100).toFixed(1)}%` : "Unavailable"}
-          </dd>
-          <dt>PLZ</dt><dd>{hover.postcode ?? "…"}</dd>
-          <dt>Grid point</dt><dd>{hover.point.gridLatitude.toFixed(4)}, {hover.point.gridLongitude.toFixed(4)}</dd>
-          <dt>Grid elevation</dt><dd>{Math.round(hover.point.surfaceHeightAslM)} m ASL</dd>
-          {hover.sample && <>
-            <dt>Model level</dt><dd>k={hover.sample.modelLevel}</dd>
-            <dt>Level height</dt><dd>{Math.round(hover.sample.heightAglM)} m AGL</dd><dt></dt><dd>{Math.round(hover.sample.heightAslM)} m ASL</dd>
-          </>}
-        </dl>
-      </div>}
-      <div className="absolute bottom-24 left-4 z-20 rounded-lg border border-white/10 bg-[#071018]/88 px-3 py-2 text-[9px] text-slate-300">
-        <div className="mb-1 h-2.5 w-32 rounded" style={{ background: "linear-gradient(90deg,#0f2649,#1470b0,#26c6c1,#f2d044,#e03f5b)" }} /><div className="flex justify-between"><span>0%</span><span>Fog probability</span><span>100%</span></div>
-      </div>
-      <div className="border-t border-white/5 px-5 py-4">
-        {days.length > 0 && <label className="mb-3 flex flex-wrap items-center gap-2 text-sm text-slate-300">
-          Valid date ({zoneLabel})
-          <select value={activeDay} onChange={event => setSelectedDay(event.target.value)}
-            className="rounded-lg border border-white/10 bg-[#0d1d2b] px-2 py-1 text-slate-100">
+      <div className="grid w-full grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)] items-end gap-3 sm:w-auto" role="group" aria-label="Fog forecast selection">
+        <label className="text-xs text-slate-400">Forecast runtime
+          <select value={runtime} onChange={event => setRuntime(event.target.value)} className="mt-1 block w-full rounded-lg border border-white/10 bg-[#0d1d2b] px-2 py-2 text-sm text-slate-100 sm:min-w-56 sm:px-3">
+            {catalog?.runtimes.map(option => <option key={option.slot} value={option.runtime} disabled={!option.available}>{SLOT_LABELS[option.slot]} ({formatRuntime(option.runtime)}){option.available ? "" : " — unavailable"}</option>)}
+          </select>
+        </label>
+        <label className="text-xs text-slate-400">Valid date ({zoneLabel})
+          <select value={activeDay} onChange={event => setSelectedDay(event.target.value)} disabled={!days.length}
+            className="mt-1 block w-full rounded-lg border border-white/10 bg-[#0d1d2b] px-2 py-2 text-sm text-slate-100 sm:min-w-36 sm:px-3">
+            {!days.length && <option value="">—</option>}
             {days.map(day => <option key={day} value={day}>{day}</option>)}
           </select>
-        </label>}
-        <div className="mb-2 flex items-center justify-between gap-4 text-xs"><span className="font-medium text-slate-200">{selectedTime ? formatTime(selectedTime) : "Time unavailable"}</span><span className="text-slate-500">{resolution === "15min" ? "15-minute interpolation" : "Hourly"}</span></div>
-        <div className="relative pt-9">
-          {selectedTime && <output aria-live="polite" aria-label="Selected forecast time" className="absolute top-0 whitespace-nowrap rounded-md border border-cyan-300/20 bg-cyan-400/12 px-2 py-1 text-sm font-medium text-cyan-100"
-            style={{ left: `${timeSliderPosition}%`, transform: timeSliderTransform }}>{formatTime(selectedTime)}</output>}
-          <input aria-label={`Forecast valid time ${zoneLabel}`} type="range" min="0" max={Math.max(0, times.length - 1)} value={selectedIndex} disabled={!times.length}
-            onChange={event => setSelectedTime(times[Number(event.target.value)] ?? "")} className="w-full accent-cyan-400" />
-        </div>
-        <div className="mt-1 flex justify-between text-[9px] text-slate-500"><span>{times[0] ? formatTime(times[0]) : ""}</span><span>{times.at(-1) ? formatTime(times.at(-1)!) : ""}</span></div>
+        </label>
       </div>
-      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/5 px-5 py-3 text-[10px] text-slate-500">
-        <span>ICON-CH2 · 11 locations · levels 60–80</span>
-        <span><a href="https://www.swisstopo.admin.ch/en/official-directory-of-towns-and-cities" target="_blank" rel="noreferrer" className="hover:text-slate-300">PLZ boundaries: © swisstopo</a><span className="mx-2">·</span><a href="https://www.swisstopo.admin.ch/en/landscape-model-swisstlmregio" target="_blank" rel="noreferrer" className="hover:text-slate-300">Lakes: © swisstopo</a></span>
+    </div>
+    {error && <div role="alert" className="mb-4 rounded-xl border border-amber-300/30 p-4 text-sm text-amber-100">{error}<button type="button" className="ml-4 underline" onClick={() => setAttempt(current => current + 1)}>Retry</button></div>}
+    <section aria-label="Switzerland fog map">
+      <div className="grid grid-cols-[minmax(0,1fr)_auto] gap-2 sm:gap-3">
+        <div className={styles.mapCard} role="group" aria-label="Map viewport">
+          {loading && <p role="status" className="absolute left-5 top-5 z-20 rounded bg-[#071018]/80 px-3 py-2 text-xs text-slate-300">Loading fog forecast…</p>}
+          <div className="absolute right-4 top-4 z-20 flex overflow-hidden rounded-lg border border-white/15 bg-[#0d1d2b]/90" aria-label="Map zoom controls">
+            <button type="button" className="px-3 py-2 text-lg hover:bg-white/10" onClick={() => zoomMap(1.5)} aria-label="Zoom map in">+</button>
+            <button type="button" className="border-x border-white/10 px-3 py-2 text-lg hover:bg-white/10" onClick={() => zoomMap(1 / 1.5)} aria-label="Zoom map out">−</button>
+            <button type="button" className="px-3 py-2 text-xs hover:bg-white/10" onClick={() => setMapView(INITIAL_VIEW)}>Reset</button>
+          </div>
+          <svg ref={mapElement} viewBox={`${mapView.x} ${mapView.y} ${mapView.width} ${mapView.height}`}
+            onPointerDown={startMapDrag} onPointerMove={moveMap} onPointerUp={endMapDrag} onPointerCancel={endMapDrag}
+            onPointerLeave={() => { if (!mapDrag.current) setHover(null); }} onDoubleClick={() => setMapView(INITIAL_VIEW)} className={styles.map}
+            aria-label="Map of Switzerland with canton and postal-code boundaries and a local fog-probability field. Use the mouse wheel or zoom buttons to zoom and drag to pan.">
+            <defs>
+              <linearGradient id="fog-map-canton-fill" x2="0.4" y2="1"><stop stopColor="#203c50" /><stop offset="1" stopColor="#142a3b" /></linearGradient>
+              <pattern id="fog-grid-unavailable" width="2.4" height="2.4" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+                <rect width="2.4" height="2.4" fill="#233b4e" />
+                <path d="M1.2 0V2.4" stroke="#e2e8f0" strokeWidth="1" />
+              </pattern>
+            </defs>
+            <g fill="url(#fog-map-canton-fill)" stroke="#698598" strokeWidth="0.85" strokeLinejoin="round" fillRule="evenodd">
+              {projection?.cantonPaths.map(canton => <path key={canton.name} d={canton.path}><title>{canton.name}</title></path>)}
+            </g>
+            {isolatedFills.map(fill => <path key={`isolated-${fill.key}`} d={fill.path} fill={`rgb(${fill.color.join(",")})`} fillOpacity="0.82" stroke="none" />)}
+            {fogLayers.map(layer => <image key={layer.key} href={layer.href} x={layer.x} y={layer.y} width={layer.width} height={layer.height} preserveAspectRatio="none" />)}
+            <path d={projection?.postcodePath} fill="none" stroke="#dbeafe" strokeOpacity="0.38" strokeWidth="0.28" vectorEffect="non-scaling-stroke" pointerEvents="none" />
+            <g fill="#1688b5" fillOpacity="0.62" stroke="#74ccec" strokeWidth="0.65" strokeLinejoin="round" fillRule="evenodd" pointerEvents="none">
+              {projection?.lakePaths.map(lake => <path key={lake.name} d={lake.path} />)}
+            </g>
+            <g>{projection && forecastGridPoints.map(record => {
+              const [x, y] = projection.xy([record.gridLongitude, record.gridLatitude]);
+              const key = fogGridKey(record);
+              const available = availablePoints.has(key);
+              return <g key={key} role="img" aria-label={`${record.locationId}: ${available ? "Fog forecast available" : "Fog forecast unavailable"}`}
+                className="cursor-help" onPointerEnter={event => showGridHover(event, record)} onPointerMove={event => showGridHover(event, record)} onPointerLeave={() => setHover(null)}>
+                <circle cx={x} cy={y} r="3.2" fill="transparent" />
+                <circle cx={x} cy={y} r="2.6" fill={available ? "#f8fafc" : "url(#fog-grid-unavailable)"}
+                  stroke={available ? "#071018" : "#cbd5e1"} strokeWidth="0.8" />
+              </g>;
+            })}</g>
+          </svg>
+          {hover && <div className="pointer-events-none absolute z-30 w-64 max-w-[calc(100%_-_1rem)] rounded-xl border border-white/15 bg-[#071018]/95 p-3 text-[11px] shadow-2xl" style={{ left: hover.left, top: hover.top }}>
+            {selectedTime && <p className="mb-2 font-semibold text-slate-100">{formatTime(selectedTime)}</p>}
+            <dl className="grid grid-cols-[1fr_auto] gap-x-3 gap-y-1 text-slate-300">
+              <dt>Fog probability</dt><dd className={hover.sample ? "font-semibold text-cyan-200" : "text-slate-400"}>
+                {hover.sample ? `${(hover.sample.fogProbability * 100).toFixed(1)}%` : "Unavailable"}
+              </dd>
+              <dt>PLZ</dt><dd>{hover.postcode ?? "…"}</dd>
+              <dt>Grid point</dt><dd>{hover.point.gridLatitude.toFixed(4)}, {hover.point.gridLongitude.toFixed(4)}</dd>
+              <dt>Grid elevation</dt><dd>{Math.round(hover.point.surfaceHeightAslM)} m ASL</dd>
+              {hover.sample && <>
+                <dt>Model level</dt><dd>k={hover.sample.modelLevel}</dd>
+                <dt>Level height</dt><dd>{Math.round(hover.sample.heightAglM)} m AGL</dd><dt></dt><dd>{Math.round(hover.sample.heightAslM)} m ASL</dd>
+              </>}
+            </dl>
+          </div>}
+          <div className="pointer-events-none absolute top-1/2 left-2 z-20 -translate-y-1/2 rounded-xl border border-white/15 bg-[#071018]/90 p-2 text-slate-100 shadow-lg sm:left-4 sm:p-3"
+            role="img" aria-label="Fog probability scale from 100% at the top to 0% at the bottom">
+            <p className="mb-2 text-[10px] leading-tight font-medium">Fog<br />probability</p>
+            <div className="flex gap-2">
+              <div className="h-36 w-3 rounded-full ring-1 ring-white/15 sm:h-44 sm:w-4" style={{ background: FOG_GRADIENT }} />
+              <div className="flex flex-col justify-between text-[10px] tabular-nums"><span>100%</span><span>50%</span><span>0%</span></div>
+            </div>
+          </div>
+        </div>
+        <div className="flex min-w-[75px] flex-col items-center rounded-[18px] border border-white/10 bg-[#0d1d2b] px-2 py-3 sm:min-w-[104px] sm:px-3 sm:py-4"
+          role="group" aria-label="Elevation controls">
+          <span className="text-xs text-slate-400">Elevation</span>
+          <output className="mt-1.5 whitespace-nowrap text-xs font-semibold tabular-nums text-cyan-200 sm:text-sm">{elevation === undefined ? "—" : formatElevation(elevation)}</output>
+          <span className="mt-4 text-[10px] whitespace-nowrap text-slate-400">{elevations.length ? formatElevation(elevations[elevations.length - 1]) : ""}</span>
+          <input aria-label="Elevation above sea level" aria-valuetext={elevation === undefined ? undefined : formatElevation(elevation)}
+            type="range" min="0" max={Math.max(0, elevations.length - 1)} step="1" value={elevationIndex} disabled={elevations.length < 2}
+            onChange={event => setSelectedElevation(elevations[Number(event.target.value)])}
+            className="my-2 min-h-32 flex-1 accent-cyan-400" style={{ writingMode: "vertical-lr", direction: "rtl" }} />
+          <span className="text-[10px] whitespace-nowrap text-slate-400">{elevations.length ? formatElevation(elevations[0]) : ""}</span>
+        </div>
+      </div>
+      <div className="mt-3 overflow-hidden rounded-[18px] border border-white/10 bg-[#0d1d2b]">
+        <div className="px-5 py-4">
+          <div className="mb-2 flex items-center justify-between gap-4 text-xs"><span className="font-medium text-slate-200">{selectedTime ? formatTime(selectedTime) : "Time unavailable"}</span><span className="text-slate-500">{resolution === "15min" ? "15-minute interpolation" : "Hourly"}</span></div>
+          <div className="relative pt-9">
+            {selectedTime && <output aria-live="polite" aria-label="Selected forecast time" className="absolute top-0 whitespace-nowrap rounded-md border border-cyan-300/20 bg-cyan-400/12 px-2 py-1 text-sm font-medium text-cyan-100"
+              style={{ left: `${timeSliderPosition}%`, transform: timeSliderTransform }}>{formatTime(selectedTime)}</output>}
+            <input aria-label={`Forecast valid time ${zoneLabel}`} type="range" min="0" max={Math.max(0, times.length - 1)} value={selectedIndex} disabled={!times.length}
+              onChange={event => setSelectedTime(times[Number(event.target.value)] ?? "")} className="w-full accent-cyan-400" />
+          </div>
+          <div className="mt-1 flex justify-between text-[9px] text-slate-500"><span>{times[0] ? formatTime(times[0]) : ""}</span><span>{times.at(-1) ? formatTime(times.at(-1)!) : ""}</span></div>
+        </div>
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/5 px-5 py-3 text-[10px] text-slate-500">
+          <span>ICON-CH2 · 11 locations · levels 60–80</span>
+          <span><a href="https://www.swisstopo.admin.ch/en/official-directory-of-towns-and-cities" target="_blank" rel="noreferrer" className="hover:text-slate-300">PLZ boundaries: © swisstopo</a><span className="mx-2">·</span><a href="https://www.swisstopo.admin.ch/en/landscape-model-swisstlmregio" target="_blank" rel="noreferrer" className="hover:text-slate-300">Lakes: © swisstopo</a></span>
+        </div>
       </div>
     </section>
   </div>;

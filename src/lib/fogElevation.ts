@@ -50,13 +50,19 @@ export function fogElevationStops(records: FogDisplayRecord[]): number[] {
     }
   }
 
-  // A coarser band can skip a native level, including at either end of a profile.
+  // Cap the slider at the highest populated 100 m stop when one exists.
+  const limit = [...stops].reverse().find(elevation => elevation % 100 === 0) ?? highest;
+  for (const elevation of stops) {
+    if (elevation > limit) stops.delete(elevation);
+  }
+
+  // Preserve the finer model levels within the selectable range.
   for (const profile of profiles) {
     const reached = new Set([...stops].map(elevation => nearestLevel(profile, elevation)));
     for (const level of profile) {
-      if (reached.has(level) || level.heightAslM < level.surfaceHeightAslM) continue;
+      if (reached.has(level) || level.heightAslM < level.surfaceHeightAslM || level.heightAslM > limit) continue;
       const rounded = Math.round(level.heightAslM);
-      stops.add(nearestLevel(profile, rounded) === level ? rounded : level.heightAslM);
+      stops.add(rounded <= limit && nearestLevel(profile, rounded) === level ? rounded : level.heightAslM);
     }
   }
   return [...stops].sort((a, b) => a - b);

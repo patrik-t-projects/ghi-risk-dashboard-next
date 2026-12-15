@@ -32,9 +32,18 @@ test('Fog map renders runtime, elevation and time controls over the Switzerland 
   assert.match(html, /postal-code boundaries/);
   assert.match(html, /Zoom map in/);
   assert.match(html, /Forecast runtime/);
+  assert.match(html, /Valid date \(UTC\)/);
   assert.match(html, /Elevation above sea level/);
   assert.match(html, /Forecast valid time UTC/);
   assert.match(html, /15-minute interpolation/);
+});
+
+test('forecast selectors sit above the map, with the color scale inside and elevation controls alongside', () => {
+  const html = renderToStaticMarkup(React.createElement(context.exports.default, { resolution: 'hourly' }));
+  const selectors = html.slice(html.indexOf('aria-label="Fog forecast selection"'), html.indexOf('aria-label="Switzerland fog map"'));
+  assert.match(selectors, /Forecast runtime.*Valid date \(UTC\)/);
+  assert.match(html, /aria-label="Map viewport".*aria-label="Fog probability scale from 100% at the top to 0% at the bottom".*<span>100%<\/span><span>50%<\/span><span>0%<\/span>.*<\/div><\/div><\/div><div [^>]+aria-label="Elevation controls"/);
+  assert.match(html, /aria-label="Elevation controls".*aria-label="Forecast valid time UTC"/);
 });
 
 test('Fog map Beta follows GHI map in dashboard navigation and renders locally', () => {

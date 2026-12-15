@@ -79,11 +79,22 @@ test('the same elevation selects local levels and skips points outside their pro
   assert.equal(fogGridPointsAtElevation(records, 900).length, 0);
 });
 
-test('supplemental stops make every native level reachable, including fractional endpoints', () => {
-  const records = profile('low', 8, 400, [410.3, 418, 560, 660, 760, 860, 966, 992, 1030, 1060.7]);
+test('supplemental stops preserve native levels within the capped range', () => {
+  const records = profile('low', 8, 400, [410.3, 418, 560, 660, 760, 860, 966, 992, 1030, 1110]);
   const stops = fogElevationStops(records);
   assert.ok(stops.includes(410.3));
-  assert.ok(stops.includes(1060.7));
+  assert.ok(stops.includes(1030));
+  assert.equal(stops.at(-1), 1100);
   const reached = new Set(stops.flatMap(height => fogGridPointsAtElevation(records, height).map(row => row.modelLevel)));
   assert.equal(reached.size, records.length);
+});
+
+test('the maximum is the highest whole hundred with forecast coverage', () => {
+  const low = profile('low', 8, 400, [410, 550, 1000, 1850]);
+  const high = profile('high', 8.026, 920, [930, 1500, 2040, 2085, 2176.4]);
+  const above = profile('above', 8.052, 2239, [2249, 2285]);
+  const records = [...low, ...high, ...above];
+  const stops = fogElevationStops(records);
+  assert.equal(stops.at(-1), 2100);
+  assert.equal(fogGridPointsAtElevation(records, stops.at(-1)).length, 1);
 });
