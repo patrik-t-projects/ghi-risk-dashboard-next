@@ -13,7 +13,7 @@ const elevationContext = { exports: {}, require: () => context.exports };
 vm.runInNewContext(ts.transpileModule(fs.readFileSync('src/lib/fogElevation.ts', 'utf8'), {
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
 }).outputText, elevationContext);
-const { fogElevationStops, fogGridPointsAtElevation } = elevationContext.exports;
+const { fogElevationScale, fogGridPointsAtElevation } = elevationContext.exports;
 
 const point = (id, latitude, longitude, probability = 0.5) => ({
   locationId: id, locationLatitude: latitude, locationLongitude: longitude,
@@ -61,7 +61,7 @@ function profile(id, longitude, ground, heights) {
 test('elevation stops use the finest applicable spacing across all terrain heights', () => {
   const low = profile('low', 8, 400, [410, 460, 500, 550, 600, 700, 800, 900, 1000, 1100, 1200, 1300, 1400]);
   const high = profile('high', 8.026, 800, [810, 860, 900, 950, 1000, 1100, 1200, 1300, 1400, 1500]);
-  const stops = fogElevationStops([...low, ...high]);
+  const { stops } = fogElevationScale([...low, ...high]);
   assert.deepEqual(Array.from(stops.filter(height => height <= 550)), [410, 420, 430, 440, 450, 460, 470, 480, 490, 500, 550]);
   assert.deepEqual(Array.from(stops.filter(height => height >= 750 && height <= 950)), [
     750, 800, 810, 820, 830, 840, 850, 860, 870, 880, 890, 900, 950,
@@ -81,9 +81,30 @@ test('the same elevation selects local levels and skips points outside their pro
 
 test('supplemental stops make every native level reachable, including fractional endpoints', () => {
   const records = profile('low', 8, 400, [410.3, 418, 560, 660, 760, 860, 966, 992, 1030, 1060.7]);
-  const stops = fogElevationStops(records);
+  const { stops } = fogElevationScale(records);
   assert.ok(stops.includes(410.3));
   assert.ok(stops.includes(1060.7));
   const reached = new Set(stops.flatMap(height => fogGridPointsAtElevation(records, height).map(row => row.modelLevel)));
   assert.equal(reached.size, records.length);
+});
+
+test('the default is the lowest stop with full grid coverage', () => {
+  const low = profile('low', 8, 400, [410, 450, 650, 950]);
+  const high = profile('high', 8.026, 800, [810, 860, 1000, 1300]);
+  const records = [...low, ...high];
+  const { stops, defaultIndex } = fogElevationScale(records);
+  assert.equal(stops[0], 410);
+  assert.equal(fogGridPointsAtElevation(records, stops[0]).length, 1);
+  assert.equal(stops[defaultIndex], 810);
+  assert.equal(fogGridPointsAtElevation(records, stops[defaultIndex]).length, 2);
+});
+
+test('the default maximizes coverage when the profiles have no common elevation', () => {
+  const low = profile('low', 8, 400, [410, 450, 500]);
+  const high = profile('high', 8.026, 800, [810, 860, 900]);
+  const higher = profile('higher', 8.052, 850, [860, 910, 1000]);
+  const records = [...low, ...high, ...higher];
+  const { stops, defaultIndex } = fogElevationScale(records);
+  assert.equal(stops[defaultIndex], 860);
+  assert.equal(fogGridPointsAtElevation(records, stops[defaultIndex]).length, 2);
 });

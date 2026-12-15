@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { fetchFogForecast, type FogCatalogResponse, type FogRuntimeResponse } from "@/lib/fogClient";
 import { fogRecordsAtTime, type FogDisplayRecord } from "@/lib/fogCsv";
-import { fogElevationStops, fogGridPointsAtElevation } from "@/lib/fogElevation";
+import { fogElevationScale, fogGridPointsAtElevation } from "@/lib/fogElevation";
 import { distanceToGridEdgeKm, fogGridComponents, fogGridKey, gridDistanceKm, uniqueFogGridPoints } from "@/lib/fogGrid";
 import type { FogRuntimeSlot } from "@/lib/fogSource";
 import { localDay, timeZoneLabel, zonedTimestamp, type DashboardTimeZone } from "@/lib/dashboardTime";
@@ -142,8 +142,8 @@ export default function FogMap({ resolution, timeZone = "UTC", today = localDay(
     setSelectedTime(current => times.includes(current) ? current : nearest);
   }, [times]);
 
-  const elevations = useMemo(() => fogElevationStops(forecast?.records ?? []), [forecast]);
-  const elevationIndex = selectedElevation === null ? 0 : elevations.reduce((best, height, index) =>
+  const { stops: elevations, defaultIndex } = useMemo(() => fogElevationScale(forecast?.records ?? []), [forecast]);
+  const elevationIndex = selectedElevation === null ? defaultIndex : elevations.reduce((best, height, index) =>
     Math.abs(height - selectedElevation) < Math.abs(elevations[best] - selectedElevation) ? index : best, 0);
   const elevation = elevations[elevationIndex];
   const timeRecords = useMemo(() => forecast && selectedTime ? fogRecordsAtTime(forecast.records, selectedTime, resolution) : [],

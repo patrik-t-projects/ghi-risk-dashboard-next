@@ -13,7 +13,9 @@ const context = { exports: {}, require: name => {
   if (name.startsWith('react')) return require(name);
   if (name === '@/lib/fogClient') return { fetchFogForecast: () => Promise.reject(Error('not called during render')) };
   if (name === '@/lib/fogCsv') return { fogRecordsAtTime: () => [] };
-  if (name === '@/lib/fogElevation') return { fogElevationStops: () => [], fogGridPointsAtElevation: () => [] };
+  if (name === '@/lib/fogElevation') return {
+    fogElevationScale: () => ({ stops: [], defaultIndex: 0 }), fogGridPointsAtElevation: () => [],
+  };
   if (name === '@/lib/dashboardTime') return dashboardTime;
   if (name === '@/lib/fogGrid') return {
     distanceToGridEdgeKm: () => 0, fogGridComponents: () => [], fogGridKey: () => 'grid', gridDistanceKm: () => 0, uniqueFogGridPoints: () => [],

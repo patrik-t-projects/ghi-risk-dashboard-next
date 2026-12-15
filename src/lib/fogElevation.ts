@@ -32,9 +32,9 @@ export function fogGridPointsAtElevation(records: FogDisplayRecord[], elevation:
   });
 }
 
-export function fogElevationStops(records: FogDisplayRecord[]): number[] {
+export function fogElevationScale(records: FogDisplayRecord[]): { stops: number[]; defaultIndex: number } {
   const profiles = verticalProfiles(records);
-  if (!profiles.length) return [];
+  if (!profiles.length) return { stops: [], defaultIndex: 0 };
 
   const lowest = Math.min(...profiles.map(profile => profile[0].heightAslM));
   const highest = Math.max(...profiles.map(profile => profile[profile.length - 1].heightAslM));
@@ -59,5 +59,17 @@ export function fogElevationStops(records: FogDisplayRecord[]): number[] {
       stops.add(nearestLevel(profile, rounded) === level ? rounded : level.heightAslM);
     }
   }
-  return [...stops].sort((a, b) => a - b);
+  const elevations = [...stops].sort((a, b) => a - b);
+  let defaultIndex = 0;
+  let bestCoverage = 0;
+  // Start at the lowest slice with the widest grid coverage.
+  for (const [index, elevation] of elevations.entries()) {
+    const coverage = profiles.filter(profile => nearestLevel(profile, elevation)).length;
+    if (coverage > bestCoverage) {
+      defaultIndex = index;
+      bestCoverage = coverage;
+    }
+    if (coverage === profiles.length) break;
+  }
+  return { stops: elevations, defaultIndex };
 }
