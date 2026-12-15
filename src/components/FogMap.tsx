@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { fetchFogForecast, type FogCatalogResponse, type FogRuntimeResponse } from "@/lib/fogClient";
 import { fogRecordsAtTime, type FogDisplayRecord } from "@/lib/fogCsv";
+import { fogElevationStops, fogGridPointsAtElevation } from "@/lib/fogElevation";
 import { distanceToGridEdgeKm, fogGridComponents, fogGridKey, gridDistanceKm, uniqueFogGridPoints } from "@/lib/fogGrid";
 import type { FogRuntimeSlot } from "@/lib/fogSource";
 import { localDay, timeZoneLabel, zonedTimestamp, type DashboardTimeZone } from "@/lib/dashboardTime";
@@ -25,12 +26,13 @@ type Projection = {
 type FieldBounds = { west: number; east: number; south: number; north: number; x: number; y: number; width: number; height: number };
 type FogLayer = { key: string; href: string; x: number; y: number; width: number; height: number };
 type PostcodeFeature = { postcode: string | null; geometry: Geometry | null };
-type Hover = { left: number; top: number; nearest: FogDisplayRecord; postcode: string | null };
+type HoverTarget = { left: number; top: number; gridKey: string };
 
 const INITIAL_VIEW: MapView = { x: 0, y: 0, width: 1000, height: 550 };
 const rings = (geometry: Geometry): Point[][] => geometry.type === "Polygon" ? geometry.coordinates : geometry.coordinates.flat();
 const project = ([longitude, latitude]: Point): Point => [longitude * Math.PI / 180, -Math.log(Math.tan(Math.PI / 4 + latitude * Math.PI / 360))];
 const formatRuntime = (runtime: string) => `${runtime.slice(8, 10)}.${runtime.slice(5, 7)}. ${Number(runtime.slice(11, 13))} UTC`;
+const formatElevation = (elevation: number) => `${Number(elevation.toFixed(1))} m ASL`;
 const SLOT_LABELS: Record<FogRuntimeSlot, string> = { "day-ahead": "Day-Ahead 0 UTC", "intraday-00": "Intraday 0 UTC" };
 
 function probabilityAt(records: FogDisplayRecord[], longitude: number, latitude: number): number {
@@ -60,14 +62,14 @@ export default function FogMap({ resolution, timeZone = "UTC", today = localDay(
   const [catalog, setCatalog] = useState<FogCatalogResponse | null>(null);
   const [runtime, setRuntime] = useState("");
   const [forecast, setForecast] = useState<FogRuntimeResponse | null>(null);
-  const [level, setLevel] = useState(80);
+  const [selectedElevation, setSelectedElevation] = useState<number | null>(null);
   const [selectedTime, setSelectedTime] = useState("");
   const [selectedDay, setSelectedDay] = useState("");
   const zoneLabel = timeZoneLabel(timeZone);
   const formatTime = (time: string) => zonedTimestamp(Date.parse(time), timeZone);
   const [fogLayers, setFogLayers] = useState<FogLayer[]>([]);
   const [postcodeVersion, setPostcodeVersion] = useState(0);
-  const [hover, setHover] = useState<Hover | null>(null);
+  const [hoverTarget, setHover] = useState<HoverTarget | null>(null);
   const [mapView, setMapView] = useState<MapView>(INITIAL_VIEW);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
@@ -140,24 +142,35 @@ export default function FogMap({ resolution, timeZone = "UTC", today = localDay(
     setSelectedTime(current => times.includes(current) ? current : nearest);
   }, [times]);
 
-  const levelRecords = useMemo(() => !forecast || !selectedTime ? [] : fogRecordsAtTime(forecast.records, selectedTime, resolution)
-    .filter(record => record.modelLevel === level), [forecast, selectedTime, resolution, level]);
-  const gridPoints = useMemo(() => uniqueFogGridPoints(levelRecords), [levelRecords]);
+  const elevations = useMemo(() => fogElevationStops(forecast?.records ?? []), [forecast]);
+  const elevationIndex = selectedElevation === null ? 0 : elevations.reduce((best, height, index) =>
+    Math.abs(height - selectedElevation) < Math.abs(elevations[best] - selectedElevation) ? index : best, 0);
+  const elevation = elevations[elevationIndex];
+  const timeRecords = useMemo(() => forecast && selectedTime ? fogRecordsAtTime(forecast.records, selectedTime, resolution) : [],
+    [forecast, selectedTime, resolution]);
+  const gridPoints = useMemo(() => elevation === undefined ? [] : fogGridPointsAtElevation(timeRecords, elevation),
+    [timeRecords, elevation]);
   const components = useMemo(() => fogGridComponents(gridPoints), [gridPoints]);
-  const gridSignature = gridPoints.map(fogGridKey).sort().join("|");
+  const forecastGridPoints = useMemo(() => uniqueFogGridPoints(forecast?.records ?? []), [forecast]);
+  const hoveredPoint = hoverTarget && gridPoints.find(record => fogGridKey(record) === hoverTarget.gridKey);
+  const hover = hoveredPoint && hoverTarget ? {
+    ...hoverTarget,
+    nearest: hoveredPoint,
+    postcode: postcodeCache.current.get(hoverTarget.gridKey)?.postcode ?? null,
+  } : null;
 
   const fieldBounds = useMemo<FieldBounds | null>(() => {
-    if (!projection || !gridPoints.length) return null;
-    const longitudes = gridPoints.map(record => record.gridLongitude); const latitudes = gridPoints.map(record => record.gridLatitude);
+    if (!projection || !forecastGridPoints.length) return null;
+    const longitudes = forecastGridPoints.map(record => record.gridLongitude); const latitudes = forecastGridPoints.map(record => record.gridLatitude);
     const spanLon = Math.max(...longitudes) - Math.min(...longitudes); const spanLat = Math.max(...latitudes) - Math.min(...latitudes);
     const padLon = Math.max(0.015, spanLon * 0.1); const padLat = Math.max(0.012, spanLat * 0.1);
     const west = Math.min(...longitudes) - padLon; const east = Math.max(...longitudes) + padLon; const south = Math.min(...latitudes) - padLat; const north = Math.max(...latitudes) + padLat;
     const topLeft = projection.xy([west, north]); const bottomRight = projection.xy([east, south]);
     return { west, east, south, north, x: topLeft[0], y: topLeft[1], width: bottomRight[0] - topLeft[0], height: bottomRight[1] - topLeft[1] };
-  }, [projection, gridPoints]);
+  }, [projection, forecastGridPoints]);
 
   useEffect(() => {
-    const missing = gridPoints.filter(record => !postcodeCache.current.has(fogGridKey(record)));
+    const missing = forecastGridPoints.filter(record => !postcodeCache.current.has(fogGridKey(record)));
     if (!missing.length) return;
     const controller = new AbortController();
     void Promise.all(missing.map(async record => {
@@ -171,16 +184,16 @@ export default function FogMap({ resolution, timeZone = "UTC", today = localDay(
       setPostcodeVersion(version => version + 1);
     }).catch(() => undefined);
     return () => controller.abort();
-  }, [gridSignature]);
+  }, [forecastGridPoints]);
 
   useEffect(() => {
-    if (!fieldBounds || !runtime || fittedRuntime.current === runtime) return;
+    if (!fieldBounds || forecast?.runtime !== runtime || fittedRuntime.current === runtime) return;
     fittedRuntime.current = runtime;
     const width = Math.min(1000, Math.max(115, fieldBounds.width * 1.65));
     const height = width * 0.55;
     const centerX = fieldBounds.x + fieldBounds.width / 2; const centerY = fieldBounds.y + fieldBounds.height / 2;
     setMapView({ x: Math.min(1000 - width, Math.max(0, centerX - width / 2)), y: Math.min(550 - height, Math.max(0, centerY - height / 2)), width, height });
-  }, [fieldBounds, runtime]);
+  }, [fieldBounds, forecast?.runtime, runtime]);
 
   useEffect(() => {
     if (!projection) { setFogLayers([]); return; }
@@ -223,13 +236,6 @@ export default function FogMap({ resolution, timeZone = "UTC", today = localDay(
     });
   }, [projection, components, postcodeVersion]);
 
-  const heightLabel = useMemo(() => {
-    if (hover?.nearest.modelLevel === level) return `${Math.round(hover.nearest.heightAslM)} m ASL`;
-    if (!levelRecords.length) return "height unavailable";
-    const heights = levelRecords.map(record => record.heightAslM); const low = Math.round(Math.min(...heights)); const high = Math.round(Math.max(...heights));
-    return low === high ? `${low} m ASL` : `${low}–${high} m ASL`;
-  }, [hover, levelRecords, level]);
-
   const zoomMap = useCallback((factor: number, clientX?: number, clientY?: number) => {
     const bounds = mapElement.current?.getBoundingClientRect();
     setMapView(current => { const rx = bounds && clientX !== undefined ? Math.min(1, Math.max(0, (clientX - bounds.left) / bounds.width)) : 0.5;
@@ -247,7 +253,7 @@ export default function FogMap({ resolution, timeZone = "UTC", today = localDay(
     const bounds = event.currentTarget.ownerSVGElement?.getBoundingClientRect(); if (!bounds) return;
     const left = Math.min(bounds.width - 265, Math.max(8, event.clientX - bounds.left + 14));
     const top = Math.min(bounds.height - 245, Math.max(8, event.clientY - bounds.top + 14));
-    setHover({ left, top, nearest: record, postcode: postcodeCache.current.get(fogGridKey(record))?.postcode ?? null });
+    setHover({ left, top, gridKey: fogGridKey(record) });
   }
 
   function startMapDrag(event: ReactPointerEvent<SVGSVGElement>) { event.currentTarget.setPointerCapture(event.pointerId);
@@ -281,11 +287,14 @@ export default function FogMap({ resolution, timeZone = "UTC", today = localDay(
         <button type="button" className="px-3 py-2 text-xs hover:bg-white/10" onClick={() => setMapView(INITIAL_VIEW)}>Reset</button>
       </div>
       <div className="absolute right-4 top-16 z-20 flex h-[65%] min-h-52 flex-col items-center rounded-xl border border-white/15 bg-[#071018]/88 px-3 py-3 shadow-xl">
-        <span className="text-[10px] font-semibold text-cyan-200">k={level}</span><span className="mt-1 max-w-24 text-center text-[9px] leading-3 text-slate-400">{heightLabel}</span>
-        <span className="mt-2 text-[9px] text-slate-500">60</span>
-        <input aria-label="Vertical model level" type="range" min="60" max="80" step="1" value={level} onChange={event => setLevel(Number(event.target.value))}
-          className="my-1 min-h-32 flex-1 accent-cyan-400" style={{ writingMode: "vertical-lr", direction: "ltr" }} />
-        <span className="text-[9px] text-slate-500">80</span>
+        <span className="text-[10px] text-slate-400">Elevation</span>
+        <output className="mt-1 text-xs font-semibold tabular-nums text-cyan-200">{elevation === undefined ? "—" : formatElevation(elevation)}</output>
+        <span className="mt-2 text-[9px] text-slate-500">{elevations.length ? formatElevation(elevations[elevations.length - 1]) : ""}</span>
+        <input aria-label="Elevation above sea level" aria-valuetext={elevation === undefined ? undefined : formatElevation(elevation)}
+          type="range" min="0" max={Math.max(0, elevations.length - 1)} step="1" value={elevationIndex} disabled={elevations.length < 2}
+          onChange={event => setSelectedElevation(elevations[Number(event.target.value)])}
+          className="my-1 min-h-32 flex-1 accent-cyan-400" style={{ writingMode: "vertical-lr", direction: "rtl" }} />
+        <span className="text-[9px] text-slate-500">{elevations.length ? formatElevation(elevations[0]) : ""}</span>
       </div>
       <svg ref={mapElement} viewBox={`${mapView.x} ${mapView.y} ${mapView.width} ${mapView.height}`}
         onPointerDown={startMapDrag} onPointerMove={moveMap} onPointerUp={endMapDrag} onPointerCancel={endMapDrag}
