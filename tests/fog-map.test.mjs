@@ -13,9 +13,7 @@ const context = { exports: {}, require: name => {
   if (name.startsWith('react')) return require(name);
   if (name === '@/lib/fogClient') return { fetchFogForecast: () => Promise.reject(Error('not called during render')) };
   if (name === '@/lib/fogCsv') return { fogRecordsAtTime: () => [] };
-  if (name === '@/lib/fogElevation') return {
-    fogElevationScale: () => ({ stops: [], defaultIndex: 0 }), fogGridPointsAtElevation: () => [],
-  };
+  if (name === '@/lib/fogElevation') return { fogElevationStops: () => [], fogGridPointsAtElevation: () => [] };
   if (name === '@/lib/dashboardTime') return dashboardTime;
   if (name === '@/lib/fogGrid') return {
     distanceToGridEdgeKm: () => 0, fogGridComponents: () => [], fogGridKey: () => 'grid', gridDistanceKm: () => 0, uniqueFogGridPoints: () => [],
@@ -64,10 +62,19 @@ test('Fog coloring follows grid topology, clips isolated points to PLZ and only 
   assert.match(source, /components\.filter\(component => component\.isolated\)/);
   assert.match(source, /projection\.geometryPath\(feature\.geometry\)/);
   assert.match(source, /onPointerEnter=\{event => showGridHover\(event, record\)\}/);
-  assert.match(source, /hover\.nearest\.fogProbability/);
+  assert.match(source, /hover\.sample\.fogProbability/);
   assert.doesNotMatch(source, /nearestRecord\(/);
   assert.doesNotMatch(source, /r="8" fill="transparent"/);
   assert.match(source, /writingMode: "vertical-lr", direction: "rtl"/);
+});
+
+test('the lowest elevation is the default and all grid markers indicate data availability', () => {
+  const source = fs.readFileSync('src/components/FogMap.tsx', 'utf8');
+  assert.match(source, /selectedElevation === null \? 0/);
+  assert.match(source, /projection && forecastGridPoints\.map\(record/);
+  assert.match(source, /const available = availablePoints\.has\(key\)/);
+  assert.match(source, /<pattern id="fog-grid-unavailable"[^>]+patternTransform="rotate\(45\)"/);
+  assert.match(source, /r="2\.6" fill=\{available \? "#f8fafc" : "url\(#fog-grid-unavailable\)"\}/);
 });
 
 test('postcode endpoint returns official polygon geometry for isolated-grid clipping', () => {

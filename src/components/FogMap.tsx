@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { fetchFogForecast, type FogCatalogResponse, type FogRuntimeResponse } from "@/lib/fogClient";
 import { fogRecordsAtTime, type FogDisplayRecord } from "@/lib/fogCsv";
-import { fogElevationScale, fogGridPointsAtElevation } from "@/lib/fogElevation";
+import { fogElevationStops, fogGridPointsAtElevation } from "@/lib/fogElevation";
 import { distanceToGridEdgeKm, fogGridComponents, fogGridKey, gridDistanceKm, uniqueFogGridPoints } from "@/lib/fogGrid";
 import type { FogRuntimeSlot } from "@/lib/fogSource";
 import { localDay, timeZoneLabel, zonedTimestamp, type DashboardTimeZone } from "@/lib/dashboardTime";
@@ -142,8 +142,8 @@ export default function FogMap({ resolution, timeZone = "UTC", today = localDay(
     setSelectedTime(current => times.includes(current) ? current : nearest);
   }, [times]);
 
-  const { stops: elevations, defaultIndex } = useMemo(() => fogElevationScale(forecast?.records ?? []), [forecast]);
-  const elevationIndex = selectedElevation === null ? defaultIndex : elevations.reduce((best, height, index) =>
+  const elevations = useMemo(() => fogElevationStops(forecast?.records ?? []), [forecast]);
+  const elevationIndex = selectedElevation === null ? 0 : elevations.reduce((best, height, index) =>
     Math.abs(height - selectedElevation) < Math.abs(elevations[best] - selectedElevation) ? index : best, 0);
   const elevation = elevations[elevationIndex];
   const timeRecords = useMemo(() => forecast && selectedTime ? fogRecordsAtTime(forecast.records, selectedTime, resolution) : [],
@@ -152,10 +152,12 @@ export default function FogMap({ resolution, timeZone = "UTC", today = localDay(
     [timeRecords, elevation]);
   const components = useMemo(() => fogGridComponents(gridPoints), [gridPoints]);
   const forecastGridPoints = useMemo(() => uniqueFogGridPoints(forecast?.records ?? []), [forecast]);
-  const hoveredPoint = hoverTarget && gridPoints.find(record => fogGridKey(record) === hoverTarget.gridKey);
+  const availablePoints = useMemo(() => new Map(gridPoints.map(record => [fogGridKey(record), record])), [gridPoints]);
+  const hoveredPoint = hoverTarget && forecastGridPoints.find(record => fogGridKey(record) === hoverTarget.gridKey);
   const hover = hoveredPoint && hoverTarget ? {
     ...hoverTarget,
-    nearest: hoveredPoint,
+    point: hoveredPoint,
+    sample: availablePoints.get(hoverTarget.gridKey),
     postcode: postcodeCache.current.get(hoverTarget.gridKey)?.postcode ?? null,
   } : null;
 
@@ -300,7 +302,13 @@ export default function FogMap({ resolution, timeZone = "UTC", today = localDay(
         onPointerDown={startMapDrag} onPointerMove={moveMap} onPointerUp={endMapDrag} onPointerCancel={endMapDrag}
         onPointerLeave={() => { if (!mapDrag.current) setHover(null); }} onDoubleClick={() => setMapView(INITIAL_VIEW)} className={styles.map}
         aria-label="Map of Switzerland with canton and postal-code boundaries and a local fog-probability field. Use the mouse wheel or zoom buttons to zoom and drag to pan.">
-        <defs><linearGradient id="fog-map-canton-fill" x2="0.4" y2="1"><stop stopColor="#203c50" /><stop offset="1" stopColor="#142a3b" /></linearGradient></defs>
+        <defs>
+          <linearGradient id="fog-map-canton-fill" x2="0.4" y2="1"><stop stopColor="#203c50" /><stop offset="1" stopColor="#142a3b" /></linearGradient>
+          <pattern id="fog-grid-unavailable" width="2.4" height="2.4" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+            <rect width="2.4" height="2.4" fill="#233b4e" />
+            <path d="M1.2 0V2.4" stroke="#e2e8f0" strokeWidth="1" />
+          </pattern>
+        </defs>
         <g fill="url(#fog-map-canton-fill)" stroke="#698598" strokeWidth="0.85" strokeLinejoin="round" fillRule="evenodd">
           {projection?.cantonPaths.map(canton => <path key={canton.name} d={canton.path}><title>{canton.name}</title></path>)}
         </g>
@@ -310,20 +318,31 @@ export default function FogMap({ resolution, timeZone = "UTC", today = localDay(
         <g fill="#1688b5" fillOpacity="0.62" stroke="#74ccec" strokeWidth="0.65" strokeLinejoin="round" fillRule="evenodd" pointerEvents="none">
           {projection?.lakePaths.map(lake => <path key={lake.name} d={lake.path} />)}
         </g>
-        <g>{projection && gridPoints.map(record => { const [x, y] = projection.xy([record.gridLongitude, record.gridLatitude]); return <g key={fogGridKey(record)}
-          className="cursor-help" onPointerEnter={event => showGridHover(event, record)} onPointerMove={event => showGridHover(event, record)} onPointerLeave={() => setHover(null)}>
-          <circle cx={x} cy={y} r="3.2" fill="#f8fafc" stroke="#071018" strokeWidth="1" />
-        </g>; })}</g>
+        <g>{projection && forecastGridPoints.map(record => {
+          const [x, y] = projection.xy([record.gridLongitude, record.gridLatitude]);
+          const key = fogGridKey(record);
+          const available = availablePoints.has(key);
+          return <g key={key} role="img" aria-label={`${record.locationId}: ${available ? "Fog forecast available" : "Fog forecast unavailable"}`}
+            className="cursor-help" onPointerEnter={event => showGridHover(event, record)} onPointerMove={event => showGridHover(event, record)} onPointerLeave={() => setHover(null)}>
+            <circle cx={x} cy={y} r="3.2" fill="transparent" />
+            <circle cx={x} cy={y} r="2.6" fill={available ? "#f8fafc" : "url(#fog-grid-unavailable)"}
+              stroke={available ? "#071018" : "#cbd5e1"} strokeWidth="0.8" />
+          </g>;
+        })}</g>
       </svg>
       {hover && <div className="pointer-events-none absolute z-30 w-64 rounded-xl border border-white/15 bg-[#071018]/95 p-3 text-[11px] shadow-2xl" style={{ left: hover.left, top: hover.top }}>
-        <p className="mb-2 font-semibold text-slate-100">{formatTime(selectedTime)}</p>
+        {selectedTime && <p className="mb-2 font-semibold text-slate-100">{formatTime(selectedTime)}</p>}
         <dl className="grid grid-cols-[1fr_auto] gap-x-3 gap-y-1 text-slate-300">
-          <dt>Fog probability</dt><dd className="font-semibold text-cyan-200">{(hover.nearest.fogProbability * 100).toFixed(1)}%</dd>
+          <dt>Fog probability</dt><dd className={hover.sample ? "font-semibold text-cyan-200" : "text-slate-400"}>
+            {hover.sample ? `${(hover.sample.fogProbability * 100).toFixed(1)}%` : "Unavailable"}
+          </dd>
           <dt>PLZ</dt><dd>{hover.postcode ?? "…"}</dd>
-          <dt>Grid point</dt><dd>{hover.nearest.gridLatitude.toFixed(4)}, {hover.nearest.gridLongitude.toFixed(4)}</dd>
-          <dt>Grid elevation</dt><dd>{Math.round(hover.nearest.surfaceHeightAslM)} m ASL</dd>
-          <dt>Model level</dt><dd>k={hover.nearest.modelLevel}</dd>
-          <dt>Level height</dt><dd>{Math.round(hover.nearest.heightAglM)} m AGL</dd><dt></dt><dd>{Math.round(hover.nearest.heightAslM)} m ASL</dd>
+          <dt>Grid point</dt><dd>{hover.point.gridLatitude.toFixed(4)}, {hover.point.gridLongitude.toFixed(4)}</dd>
+          <dt>Grid elevation</dt><dd>{Math.round(hover.point.surfaceHeightAslM)} m ASL</dd>
+          {hover.sample && <>
+            <dt>Model level</dt><dd>k={hover.sample.modelLevel}</dd>
+            <dt>Level height</dt><dd>{Math.round(hover.sample.heightAglM)} m AGL</dd><dt></dt><dd>{Math.round(hover.sample.heightAslM)} m ASL</dd>
+          </>}
         </dl>
       </div>}
       <div className="absolute bottom-24 left-4 z-20 rounded-lg border border-white/10 bg-[#071018]/88 px-3 py-2 text-[9px] text-slate-300">
